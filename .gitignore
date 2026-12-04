@@ -1,0 +1,27 @@
+# Virtual environments
+.venv/
+venv/
+
+# Scratch & local market data (per AGENTS.md)
+scratch/
+
+# Local private configuration (never commit real secrets)
+config.yml
+config/config.yml
+.env
+
+# Python / pytest / packaging artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.coverage
+htmlcov/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
