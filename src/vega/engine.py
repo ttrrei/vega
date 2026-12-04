@@ -51,15 +51,17 @@ class Signals:
 
 
 def _empty_trades() -> pd.DataFrame:
+    # These dtypes must match a real trade row exactly: an `object` column is
+    # written to parquet as `null`, which would break schema comparability.
     return pd.DataFrame({
-        "instrument": pd.Series(dtype="object"),
-        "side": pd.Series(dtype="object"),
-        "signal_time": pd.Series(dtype="datetime64[ns, UTC]"),
-        "entry_time": pd.Series(dtype="datetime64[ns, UTC]"),
+        "instrument": pd.Series(dtype="str"),
+        "side": pd.Series(dtype="str"),
+        "signal_time": pd.Series(dtype="datetime64[us, UTC]"),
+        "entry_time": pd.Series(dtype="datetime64[us, UTC]"),
         "entry_price": pd.Series(dtype="float64"),
-        "exit_time": pd.Series(dtype="datetime64[ns, UTC]"),
+        "exit_time": pd.Series(dtype="datetime64[us, UTC]"),
         "exit_price": pd.Series(dtype="float64"),
-        "exit_reason": pd.Series(dtype="object"),
+        "exit_reason": pd.Series(dtype="str"),
         "net_return": pd.Series(dtype="float64"),
         "max_adverse": pd.Series(dtype="float64"),
         "bars_held": pd.Series(dtype="int64"),
@@ -220,4 +222,7 @@ def simulate(bars: pd.DataFrame, signals: Signals, instrument: str, rules: Rules
 
     if not records:
         return _empty_trades()
-    return pd.DataFrame.from_records(records, columns=TRADES_COLUMNS)
+    out = pd.DataFrame.from_records(records, columns=TRADES_COLUMNS)
+    for column in ("signal_time", "entry_time", "exit_time"):
+        out[column] = out[column].astype("datetime64[us, UTC]")
+    return out

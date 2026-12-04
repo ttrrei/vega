@@ -350,8 +350,8 @@ def parse(yaml_text: str, registry: list[FeatureSpec]) -> Strategy:
         raise YamlRejected("Invalid strategy 'name'", path="name")
 
     tf = raw.get("timeframe_minutes")
-    if isinstance(tf, bool) or tf not in {5, 60}:
-        raise YamlRejected("'timeframe_minutes' must be 5 or 60", path="timeframe_minutes")
+    if isinstance(tf, bool) or not isinstance(tf, int) or tf not in (5, 60):
+        raise YamlRejected("'timeframe_minutes' must be the integer 5 or 60", path="timeframe_minutes")
 
     for section in ("hypothesis", "entry", "exit"):
         if not isinstance(raw.get(section), dict):

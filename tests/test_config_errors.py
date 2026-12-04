@@ -25,8 +25,8 @@ def test_home_uses_vega_home_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert layout.data_1m == custom / "data" / "1m"
     assert layout.data_5m == custom / "data" / "5m"
     assert layout.data_1h == custom / "data" / "1h"
-    assert layout.features_5m == custom / "data" / "features" / "5m"
-    assert layout.features_1h == custom / "data" / "features" / "1h"
+    assert layout.features_generations == custom / "data" / "features" / "generations"
+    assert layout.features_current == custom / "data" / "features" / "current.json"
     assert layout.catalog == custom / "catalog.duckdb"
     assert layout.runs == custom / "runs"
 

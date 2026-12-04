@@ -36,6 +36,10 @@ class HoldoutLocked(VegaError):
     code = "HoldoutLocked"
 
 
+class PrepLocked(VegaError):
+    code = "PrepLocked"
+
+
 class NoData(VegaError):
     code = "NoData"
 
@@ -59,6 +63,14 @@ class FeaturesBuilding(VegaError):
 
 class FeaturesChanged(VegaError):
     code = "FeaturesChanged"
+
+
+class FeaturesStale(VegaError):
+    code = "FeaturesStale"
+
+
+class PartialBuild(VegaError):
+    code = "PartialBuild"
 
 
 class DuplicateFeature(VegaError):

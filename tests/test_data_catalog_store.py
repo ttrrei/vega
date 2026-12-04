@@ -68,6 +68,7 @@ def test_clean_1m_filters_incomplete_bad_price_crossed_and_duplicates() -> None:
         "incomplete": 1,
         "bad_price": 2,
         "crossed": 1,
+        "bad_ohlc": 0,
         "duplicate": 1,
     }
     assert list(cleaned["time"]) == [

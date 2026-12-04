@@ -83,7 +83,7 @@
 
 | 列 | 类型 | 含义 |
 | :--- | :--- | :--- |
-| `time` | `datetime64[ns, UTC]` | **bar 开盘时刻**。5m/1h 为 UTC 自然时间整点对齐 |
+| `time` | `datetime64[us, UTC]` | **bar 开盘时刻**。5m/1h 为 UTC 自然时间整点对齐 |
 | `volume` | int64 | 1m 求和（实为报价更新次数，D6）|
 | `n_bars` | int16 | 含多少根 1m；5m 满 5，1h 满 60 |
 | `mid_*` `bid_*` `ask_*` ×(o,h,l,c) | float64 | open=首根的 open，high=max，low=min，close=末根的 close，**三套各自聚合** |
@@ -221,13 +221,14 @@ rank_key:    [geomean_of_geomeans, median_of_medians, -hard_stops, -mae_gt_0_5pc
 
 ```
 run_id, created_at, split, window, parent_run, patch_id,
-vega: {git_commit | null, engine_version, report_version},   # 两个 version 是代码里的常量字符串：改撮合语义/改指标口径时手动 +1
+vega: {git_commit | null, git_dirty | null, data_id_version, engine_version, report_version},   # 两个 version 是代码里的常量字符串：改撮合语义/改指标口径时手动 +1
+env: {python, pandas, numpy, duckdb, pyarrow, talib},   # 关键依赖版本（写 run 时快照）
 feature_set_id, data_id,                           # 来自 store.manifest()
 features_used: {name: 定义摘要},                   # 该策略实际引用的特征（含 unit、warmup、源码或参数的 sha256）
 data: {INST: {rows, first, last}},                 # 5m 层，仅研究行
 constants: {stop_loss_pct: 0.02, costs: "zero"}
 ```
-- `feature_set_id`＝对所有启用特征的 `name|timeframe|kind|unit|warmup_bars|源码 sha256（TA-Lib 则为参数）` 排序拼接后取 sha256 前 12 位。`data_id`＝对各标的 5m 层的 `(inst, rows, first, last)` 排序拼接后取前 12 位——**轻量标识，不保证内容逐字节相同**；需要内容级保证时用冻结清单里的 `data_sha`（§4.14）。
+- `feature_set_id`＝对所有启用特征的 `name|timeframe|kind|unit|warmup_bars|源码 sha256（TA-Lib 则为参数）` 排序拼接后取 sha256 前 12 位。`data_id`＝**内容摘要**：对各标的 5m 层的 `(inst, rows, first, last, sha256(5m parquet))` 排序拼接后取 sha256 前 12 位；`rows/first/last` **只含研究区间**（`time < RESEARCH_END`），`sha256` 是该标的 5m parquet 全文件的字节摘要；摘要口径记为 `meta.vega.data_id_version`（当前 `1`），口径变更时 +1；需要内容级保证时用冻结清单里的 `data_sha`（§4.14）。
 - 用途：满足"阈值、数据和执行规则的变动需要能在结果中追溯"（设计稿）。**不做自动查重、不做复用**【定，规格 §5.1】。`export` 给每个 run 标 `stale`：它的 `data_id`、`engine_version`、`report_version` 或所引用特征的定义与当前不同时为真，**只标记、不排除**；新增无关特征不会让旧 run 变 stale【评审 F21】。
 
 ### 2.10 `Lesson`（`lessons/<direction>/<track>.yaml`，列表）
@@ -341,35 +342,35 @@ duckdb: { threads: 12, memory_limit: 24GB }
 
 | 接口 | 状态 | 签名 | 规则 |
 | :--- | :-: | :--- | :--- |
-| `clean_1m` | ⬜ | `(df) -> (df, CleanStats)` `[纯]` | 丢 `is_complete=False`；丢 `ask<bid`（o/h/l/c 各列）；按 `time` 去重保留首条；升序；返回各类丢弃数；同时丢价格非有限或 ≤0 的行（`bid_*`、`ask_*`、`mid_*` 十二个价格列都检查）并计入 `bad_price`（当作无报价，保留为缺口）|
+| `clean_1m` | ⬜ | `(df) -> (df, CleanStats)` `[纯]` | 丢 `is_complete=False`；丢 `ask<bid`（o/h/l/c 各列）；按 `time` 去重保留首条；升序；返回各类丢弃数；同时丢价格非有限或 ≤0 的行（`bid_*`、`ask_*`、`mid_*` 十二个价格列都检查）并计入 `bad_price`（当作无报价，保留为缺口）；**并丢 OHLC 自相矛盾的行**（`mid`/`bid`/`ask` 三组各自要求 `h ≥ max(o, c)`、`l ≤ min(o, c)`、`h ≥ l`），计入 `bad_ohlc`（D-H5）；`is_complete` 只接受 `bool`、不区分大小写的 `"true"/"false"`、`"1"/"0"`、`1/0`，`NaN` 视为不完整，其他值抛 `CorruptRow`；`volume` 为 `NaN`/inf 抛 `CorruptRow`（R0-H A1）|
 | `aggregate` | ⬜ | `(df_1m, tf_minutes) -> Bars` `[纯]` | UTC floor；三套价格各自 first/max/min/last；`volume` 求和；`n_bars` 计数；**不补缺口** |
 | `pull` | ⬜ | `(cfg, dest_dir) -> Path` | 经 PAR 下载 zip；**幂等**（已存在、大小一致且 zip 目录可读则跳过）；下载后做完整性检查；403/404 报"PAR 可能已过期"。**首版不做断点续传**（`Range` 需要对象版本一致性协议，数据刷新频繁时再做）|
-| `ingest` | ⬜ | `(zip_path, data_dir, instruments=None) -> list[IngestReport]` | 逐个 CSV 流式读（不整体解压）→ `clean_1m` → 写 `data/1m/<inst>.parquet` → `aggregate` 写 5m/1h。**逐标的**防 OOM |
+| `ingest` | ⬜ | `(zip_path, data_dir, instruments=None) -> list[IngestReport]` | 逐个 CSV 流式读（不整体解压）→ `clean_1m` → 写 `data/1m/<inst>.parquet` → `aggregate` 写 5m/1h。**逐标的**防 OOM。发布时**原子写** `data/_ingest_manifest.json`：每个标的记 5m 层的 `rows`、**研究区间**的 `first/last`、5m parquet 的 `sha256`（D-H2）|
 | `audit` | ⬜ | `(inst) -> AuditReport{ok, reasons, ...}` | 起止、行数、丢弃数、缺口分布、点差分位、零成交占比。**`ok=false` 的硬条件**：必需列缺失、价格非有限或 ≤0、`ask<bid`、时间重复、21 个标的缺任一层、首尾未覆盖研究窗口。这是 `doctor` 的数据体检项（Gate A，**人工门**），不由 `runner` 强制；2020–2025 数据已由作者验证完整 |
 | `oanda` | ⬜ | （规格 §3 的 `vega data oanda`，辅助功能）| 按标的与 UTC 时间窗补拉 M1 报价，原子写 `.tmp` 后走 `clean_1m` → `aggregate`。**不在 R0–R5 范围**，需要时再定义接口，不新增契约 |
 
-`IngestReport`＝`{instrument, rows_in, rows_out, dropped:{incomplete,crossed,duplicate,bad_price}, first, last}`。错误：`MissingColumns`、`PARExpired`、`CorruptRow`。
+`IngestReport`＝`{instrument, rows_in, rows_out, dropped:{incomplete,crossed,duplicate,bad_price,bad_ohlc}, first, last}`。错误：`MissingColumns`、`PARExpired`、`CorruptRow`。
 测试：10 根 1m→5m 的各列手算；缺一根 `n_bars=4`；跨周末不补行；`ask<bid` 与坏价被丢并计数。
 
 ### 4.3 `catalog` ⬜
 `open_catalog(path=":memory:", read_only=False, threads=12, memory_limit="24GB") -> Connection`：**强制** `SET TimeZone='UTC'`；寻优期一律 `read_only=True`；特征重建期间由 `loop` 暂停所有 Track 后才读写打开【定，规格 §6.2】。
-`refresh_views(con)` ⬜：为 `data/{5m,1h}`、`data/features/{5m,1h}` 建视图 `ohlcv_5m/1h`、`features_5m/1h`（跨标的即席分析与 `export` 用）。**视图定义里带 `WHERE time < RESEARCH_END`，只含研究行**；留出行不进任何视图，只经 `store` 持证读取【评审 F02】。
+`refresh_views(con, layout, research_end)` ⬜：为 `data/{5m,1h}`、`data/features/{5m,1h}` 建视图 `ohlcv_5m/1h`、`features_5m/1h`（跨标的即席分析与 `export` 用）。**视图定义里带 `WHERE time < RESEARCH_END`，只含研究行**；留出行不进任何视图，只经 `store` 持证读取【评审 F02】。
 
 ### 4.4 `store` ⬜（**数据唯一读口**）
 
 ```
-Split = RESEARCH | HOLDOUT | PREP           RESEARCH_END = 2026-01-01T00:00Z（不含，只在此处定义）
+Split = RESEARCH | HOLDOUT | PREP           RESEARCH_START = 2020-01-01T00:00:00Z，RESEARCH_END = 2026-01-01T00:00Z（不含；两个常量都只在 `store.py` 定义，其他模块不得再出现这两个字面量）
 read_bars(inst, tf, split=RESEARCH, *, _token=None)     -> Bars
 read_features(inst, tf, split=RESEARCH, *, _token=None) -> Features
 list_instruments(split=RESEARCH) -> list[str]           # 以 data/5m/*.parquet 为准
-manifest(split=RESEARCH) -> {feature_set_id, data_id, state, data:{inst:{rows,first,last}}}
+manifest(split=RESEARCH) -> {feature_set_id, data_id, state, source_data_id, data:{inst:{rows,first,last}}}   # 只读 `data/_ingest_manifest.json`，**不加载任何行情**；`data` 的 `rows/first/last` 只含研究区间
 coverage(window) -> Coverage
 ```
 - **实现**【建议】：研究读取经 `catalog.open_catalog(read_only=True)` 的视图，时间裁剪由 SQL 下推；这样多进程并发只读才真正走 `catalog.duckdb`，规格 §8-4 的并发测试才有意义。
 - **`RESEARCH`**：只返回 `time < RESEARCH_END` 的行。`manifest`、`list_instruments`、`coverage` 同样只统计研究行，不泄露留出段的行数与首尾时间【评审 F02】。
 - **`HOLDOUT`**：必须带 `holdout.verify` 签发的 `_token`，否则 `HoldoutLocked`。token **绑定冻结清单里的窗口 `[start, end)` 与标的池，单次使用**；读取范围是 `[start − 1 天, end)`，左侧 1 天只为让 1h 滞后与特征预热有值。`runner` 随后把 bars 与 signals **裁到 `[start, end)` 再交给 `simulate`**，所以窗口外的报价不会用于成交或平仓（§4.9）【评审 F01】。
-- **`PREP`**：全期行，仅 `features.build_all` 与 `data.audit` 可用（AST 白名单，§5），读出的内容只落盘或只出诊断，**不返回给研究侧**。全量构建不会把留出信息带进研究特征：特征都是因果的，研究期的取值不受之后行情影响（前缀不变性门禁保证）。
-- 错误：`HoldoutLocked`、`NoData`（该标的该层无文件）。
+- **`PREP`**：全期行，仅 `features.build_all` 与 `data.audit` 可用（AST 白名单，§5），读出的内容只落盘或只出诊断，**不返回给研究侧**。**哨兵令牌守卫（D-H3）**：`store` 内部持有一个私有哨兵令牌，只有 `features` 持有；外部调用 `store.read_*(split=PREP)` 一律抛 `PrepLocked`，`runner.run` 拒绝 PREP。全量构建不会把留出信息带进研究特征：特征都是因果的，研究期的取值不受之后行情影响（前缀不变性门禁保证）。
+- 错误：`HoldoutLocked`、`PrepLocked`（无哨兵令牌访问 PREP）、`NoData`（该标的该层无文件）。
 - 测试：研究读取最后一行 < 2026-01-01，`manifest/list_instruments` 的 `last` 也 < 2026-01-01；无 token 读 HOLDOUT 抛错；token 的窗口与标的池之外的读取被拒；token 用过一次即失效；`coverage` 对手算的 3 周 fixture 给出 `ok/partial_edge/thin_quotes`。
 
 ### 4.5 `features`
@@ -378,15 +379,15 @@ coverage(window) -> Coverage
 | :--- | :-: | :--- | :--- |
 | `registry` | ⬜ | `list_features() -> list[FeatureSpec]` | 分别读取仓库内内置特征索引与 `VEGA_HOME` 下自定义特征索引（`features/*.yaml`，自定义特征源码 `alpha/*.py` 存仓库外供 OCI 备份，见 §0.1）。`FeatureSpec{name, source(talib\|python\|builtin), timeframe(5\|60\|both), kind(value\|bool), unit, warmup_bars, enabled, description}`；重名即抛 `DuplicateFeature` |
 | `compute_table` | ⬜ | `(bars, registry, tf) -> Features` `[纯]` | 逐特征计算，透传报价列；只喂 `mid_*`、`volume` |
-| `build_all` | ⬜ | `(tfs=(5,60), instruments=None) -> BuildReport` | 全量重算、逐标的，读全期行情（`split=PREP`）。**发布协议**：独占创建 `features.lock`（已存在 → `BuildBusy`）→ 把 `_manifest.json` 写成 `state: building` → 在 `.staging/` 写全部结果 → 全部成功后替换 `data/features/{5m,1h}` → 写 `state: ready` 与新 `feature_set_id` → 释放锁。**staging 阶段失败**：恢复 `ready` 与旧 id，旧文件不变；**替换阶段中途崩溃**：留下 `building`，所有读者拒绝读取（`FeaturesBuilding`），重跑 `build_all` 即恢复 |
+| `build_all` | ⬜ | `(tfs=(5,60), instruments=None) -> BuildReport` | 全量重算、逐标的，读全期行情（`split=PREP`，持哨兵令牌）。**发布协议（D-H1，generation 指针）**：独占创建 `features.lock`（已存在 → `BuildBusy`）→ 新建 `data/features/generations/<id>/` 并在其中写完全部 5m/1h 结果与该 generation 的 `_manifest.json`（字段 `generation_id`、`source_data_id`、`feature_set_id`、`state`）→ **原子切换** `data/features/current.json` 指针 → 刷新 DuckDB 视图 → 清理更早的 generation。**只允许全量构建**：标的集合不等于数据中全部标的时抛 `PartialBuild`。**切换成功后**保留 `current` 与上一个 generation，更早的删除（视图刷新前上一个 generation 必须仍可读）。**切换失败**（例如写指针时 `OSError`）：`current.json` 仍指向旧 generation，读者继续读到旧内容，**不抛 `FeaturesBuilding`** |
 | `compute` | ⬜ | 自定义特征入口 `def compute(o,h,l,c,v) -> ndarray` | 签名固定【定】 |
 | `admit` | ⬜ | `(feature_src, spec) -> AdmitReport` | ①AST 扫描（只许 numpy/talib/math，禁文件/网络/系统/动态执行）；②**前缀不变性**：从研究集取 2 个不同标的、各 2000 根，对切点 {500, 1000, 1500, 1999} 各比较 `f_full[:k]` 与 `f(前 k 根)`，逐元素 `rtol=1e-9, atol=1e-12, equal_nan=True`；③子进程限时 5s（从调用 `compute` 起算，不含解释器启动与 import）、长度一致、非全 NaN、**非常数**（预热后 `nanstd>0`；`bool` 特征预热后须出现两种取值）、**`warmup_bars` 之后全部有限**（借自 Lyra F2）。任一不过即抛 `AdmitRejected`（写明哪一道、什么原因），**不写盘**。②是有限样本检验，不是证明（只在输入更长时才走非因果分支的特征可能漏过），这是门禁的已知局限【评审 F07】 |
 
-- `feature_set_id` 的定义见 §2.9。`runner` 开跑前要求 `_manifest.json` 为 `ready`，开跑后核对 `state` 与 `feature_set_id` 不变，否则 `FeaturesChanged`，该次不落盘。因为 `building` 标记先于任何文件替换写出，"替换了一半、清单还是旧的"这个窗口不存在【评审 F12】。Windows 下目录被占用时替换失败，同样留下 `building`，而不是半新半旧的数据。
+- `feature_set_id` 的定义见 §2.9。**generation 发布后 `state` 恒为 `ready`**：不再有 `building` 中间态——未发布的 generation 对读者不可见。`FeaturesBuilding` 的语义因此调整为：**当前指针指向的 generation 缺失或不是 `ready`**（例如指针损坏、或指向已被清理的目录）时抛出，不再表示"正在构建"。`runner` 开跑前要求 `state` 为 `ready`，开跑后核对 `state` 与 `feature_set_id` 不变，否则 `FeaturesChanged`，该次不落盘；并核对特征的 `source_data_id` 与当前 `data_id` 一致，否则 `FeaturesStale`（D-H2），同样不落盘。【评审 F12】的"替换了一半、清单还是旧的"窗口在 generation 方案下不存在：指针只在全部写完后原子切换。
 - 内置时间特征 `utc_hour`、`utc_dow` **暂缓**（D11）。
 - **`warmup_bars` 的定义**【独立评审 prompt_2 后补】：在**干净（无缺失）且非退化**的输入上，**最早可能有值的位置**——前 `warmup_bars` 根必为 NaN，第 `warmup_bars+1` 根起只要输入有限且非退化就必须有限。退化（零分母，如 `atr=0`、区间宽度为 0）或输入含 NaN 造成的 NaN **不算预热**，由特征自己声明（内置特征在清单的 `nan_when` 里；自定义特征的门禁③仍按"预热之后全部有限"检查，样本里出现退化点即被拒）。
 - **输入保证与退化点**【v0.2.13，独立验证任务 2 后裁决】：特征的输入价格列（`mid_o/h/l/c`）**必须有限且为正**，由 `clean_1m`（丢弃坏价格行）保证，`compute_table` 入口再校验一次，违反即抛 `BadPrice`。因此**特征内部不处理输入 NaN**，不需要"断点后重新起算"之类的规则。原因：真实数据里 6 个标的的 mid 价格从未出现 NaN；而 TA-Lib 遇到输入 NaN 时，SMA/EMA/ATR 永久变 NaN，**RSI/ADX 却会静默地给出错误的有限值**（实测偏差可达 40 以上），所以必须在入口挡住，不能让 NaN 进来。`source: talib` 的特征在退化点取 TA-Lib 的**原生值**（实测：常数序列上 RSI＝50、ADX＝0、ATR＝0），不另做掩码；`source: builtin` 的自实现特征遇零分母输出 NaN。
-- 测试：合法因果特征放行；居中窗口、全局标准化、`np.roll(...,-1)` 被②拦截（每个切点各一例）；死循环被③拦截；声明 `warmup_bars=5` 但第 8 根仍是 NaN 被拦截；常量特征被拦截；staging 阶段让第 2 个标的失败 → 旧版文件逐字节不变、`ready` 与旧 id 恢复；替换阶段注入崩溃 → `building`，`runner` 拒绝读取；两个 `build_all` 同时开始 → 一个 `BuildBusy`。
+- 测试：合法因果特征放行；居中窗口、全局标准化、`np.roll(...,-1)` 被②拦截（每个切点各一例）；死循环被③拦截；声明 `warmup_bars=5` 但第 8 根仍是 NaN 被拦截；常量特征被拦截；构建阶段失败 → `current.json` 仍指向旧 generation、旧文件逐字节不变；**切换 `current.json` 前注入 `OSError` → 指针不变、读者读到旧内容且不抛 `FeaturesBuilding`**；**标的数 ≥2 时 `build_all(instruments=[其中一个])` 抛 `PartialBuild`**；两个 `build_all` 同时开始 → 一个 `BuildBusy`。
 
 ### 4.6 `schema` 与 `compiler`
 
@@ -549,7 +550,7 @@ L5  cli
 **禁止项（`tests/test_imports.py` 用 AST 强制）**
 1. L1 不得 import L2/L3/L4。
 2. `patch`、`loop`、`runner` 不得 import `holdout`。
-3. 行情文件的读口：研究阶段只有 `store`。`features.build_all` 与 `data.audit` 属准备阶段，经 `store.read_*(split=PREP)` 读全期，其结果**只落盘或只出诊断，不返回给研究侧调用者**；`Split.PREP` 只允许这两处引用（AST 白名单）。只有 `data`、`features` 写 `data/`。
+3. 行情文件的读口：研究阶段只有 `store`。`features.build_all` 与 `data.audit` 属准备阶段，经 `store.read_*(split=PREP)` 读全期，其结果**只落盘或只出诊断，不返回给研究侧调用者**；`Split.PREP` 只允许这两处引用（AST 白名单），**字符串常量 `"prep"`/`"PREP"` 同样只允许出现在 `store`/`features`/`data` 三个模块**（防止绕过哨兵令牌）。只有 `data`、`features` 写 `data/`。
 4. 只有 `runs` 写 `runs/`；只有 `holdout` 写 `holdout/`。
 
 ### 5.1 命名
@@ -578,8 +579,8 @@ R0 的链路：`data.ingest(EUR_USD) → features.build_all(2 个特征) → run
 | 模块 | 错误 |
 | :--- | :--- |
 | data | `MissingColumns` `PARExpired` `CorruptRow` |
-| store | `HoldoutLocked` `NoData` |
-| features | `AdmitRejected(reason)` `BuildBusy` `FeaturesBuilding` `FeaturesChanged` `DuplicateFeature` |
+| store | `HoldoutLocked` `PrepLocked` `NoData` |
+| features | `AdmitRejected(reason)` `BuildBusy` `FeaturesBuilding` `FeaturesChanged` `FeaturesStale` `PartialBuild` `DuplicateFeature` |
 | strategy | `YamlRejected` `UnknownKey` `ForbiddenField` `UnknownFeature` `MissingExit` `OrphanExit` `MissingHypothesis` `UnitMismatch` `BadOp` `Missing1h` |
 | engine | `UnsortedBars` `DuplicateTime` `MissingQuoteColumns` `BadPrice` `LengthMismatch` |
 | runs / lessons | `UnknownRun` `UnknownLesson` `LessonNotOpen` `WrongSplit` |
@@ -622,6 +623,8 @@ R0 的链路：`data.ingest(EUR_USD) → features.build_all(2 个特征) → run
 ---
 
 ## 10. 变更记录（新的在上）
+
+**v0.2.17（R0-H 加固切片，Stage 0）**：§2.1 时间列精度改为 `datetime64[us, UTC]`（D-H4）；§2.9 `data_id` 改为内容摘要并新增 `meta.vega.data_id_version`、`meta.env`（关键依赖版本）与 `meta.vega.git_dirty`；§4.2 `clean_1m` 新增 `bad_ohlc` 规则（D-H5）与 `is_complete`/`volume` 严格校验，`ingest` 原子写 `data/_ingest_manifest.json`（D-H2）；§4.3 `refresh_views` 显式接收 `research_end`（不再在 `catalog` 里硬编码研究边界）；§4.4 `store.manifest` 改读 `_ingest_manifest.json` 并明确 PREP 哨兵令牌守卫与 `PrepLocked`（D-H3）；§4.5 `build_all` 改为 generation 指针发布协议（D-H1）、manifest 字段为 `generation_id`/`source_data_id`/`feature_set_id`/`state`，并调整 `FeaturesBuilding` 语义；§5 AST 白名单补充拦截字符串常量 `"prep"`/`"PREP"`；§7 错误表补充 `FeaturesStale`、`PartialBuild`、`PrepLocked`。
 
 **v0.2.16（2026-12-04，本机交接与需求对齐后）**：新增 §0.1 记录当前 Linux 空仓库起点、合成/真实数据双轨验证、GitHub 仅存代码与内置特征而 OCI PAR 备份数据/自定义特征代码/策略（排除可本地复算的特征缓存）、首轮研究优先趋势突破；更新 §3 与 §4.5 体现自定义特征仓库外存放；§4.2/§4.3/§7 清零原工作区 ✅ 状态；§9 拍板 D4、D6、D9、D11、D13、D14、D18，并更新 D17 存储边界与待定时机。
 

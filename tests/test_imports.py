@@ -52,3 +52,19 @@ def test_layer_dependencies_and_split_prep_isolation() -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and node.attr == "PREP":
                 raise AssertionError(f"Split.PREP referenced outside allowed modules in {f.name}")
+
+
+def test_prep_string_constants_are_confined_to_store_features_and_data() -> None:
+    """String spellings of the preparation split must not leak out of the
+    allow-listed modules: the store sentinel token is the only door (D-H3)."""
+    allowed = {"store", "features", "data"}
+    for f in sorted(SRC_ROOT.glob("*.py")):
+        if f.stem in allowed:
+            continue
+        tree = ast.parse(f.read_text(encoding="utf-8"), filename=str(f))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                assert node.value.strip().lower() != "prep", (
+                    f"PREP string constant {node.value!r} found outside "
+                    f"{sorted(allowed)} in {f.name}"
+                )

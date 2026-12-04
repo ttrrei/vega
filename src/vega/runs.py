@@ -62,7 +62,9 @@ def write_run(
     if trade_frames:
         all_trades = pd.concat(trade_frames, ignore_index=True)
     else:
-        all_trades = pd.DataFrame(columns=engine.TRADES_COLUMNS)
+        # Fixed dtypes: a bare column list would make every column null-typed,
+        # so a zero-trade run would not share the schema of a non-zero-trade run.
+        all_trades = engine._empty_trades()
     all_trades.to_parquet(run_dir / "trades.parquet", index=False)
 
     meta = dict(result.meta)

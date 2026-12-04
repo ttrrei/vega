@@ -12,9 +12,17 @@ import numpy as np
 import pandas as pd
 
 from vega import catalog, config
-from vega.errors import FeaturesBuilding, HoldoutLocked, NoData
+from vega.errors import FeaturesBuilding, HoldoutLocked, NoData, PrepLocked
 from vega.evaluate import Coverage, Window
 
+# Version of the data_id digest recipe; bump it when the recipe changes.
+DATA_ID_VERSION = 1
+
+# Private sentinel for the preparation split: only `features` holds it, so no
+# other module can pull full-period rows through store (D-H3).
+_PREP_TOKEN = object()
+
+RESEARCH_START = pd.Timestamp("2020-01-01T00:00:00Z")
 RESEARCH_END = pd.Timestamp("2026-01-01T00:00:00Z")
 
 
@@ -34,13 +42,16 @@ def _check_split_access(split: Split, _token: Any) -> None:
     if split == Split.HOLDOUT:
         # Holdout tokens are issued and verified by holdout.py (R5).
         raise HoldoutLocked("Holdout data access requires a valid holdout token")
+    if split == Split.PREP and _token is not _PREP_TOKEN:
+        # Only the feature builder holds the preparation token (D-H3).
+        raise PrepLocked("PREP data access requires the internal preparation token")
 
 
-def _tf_dir(layout: config.VegaPaths, tf: int, *, is_features: bool) -> Path:
+def _tf_dir(layout: config.VegaPaths, tf: int) -> Path:
     if tf == 5:
-        return layout.features_5m if is_features else layout.data_5m
+        return layout.data_5m
     if tf == 60:
-        return layout.features_1h if is_features else layout.data_1h
+        return layout.data_1h
     raise ValueError(f"Unsupported timeframe: {tf}")
 
 
@@ -55,20 +66,31 @@ def _read_layer_parquet(
     _check_split_access(split, _token)
     layout = config.paths()
 
-    if is_features and split == Split.RESEARCH:
-        mpath = layout.features_manifest
-        if mpath.is_file():
-            m = json.loads(mpath.read_text(encoding="utf-8"))
-            if m.get("state") == "building":
-                raise FeaturesBuilding("Features are currently being rebuilt")
+    if is_features:
+        # Feature tables are read straight from the published generation, so a
+        # pointer switch can never be observed half-way by a reader (D-H1).
+        generation_dir = features_generation_dir(layout)
+        if generation_dir is None or not generation_dir.is_dir():
+            raise FeaturesBuilding("No published feature generation")
+        generation_manifest = generation_dir / "_manifest.json"
+        if not generation_manifest.is_file():
+            raise FeaturesBuilding("Published feature generation has no manifest")
+        try:
+            state = json.loads(generation_manifest.read_text(encoding="utf-8")).get("state", "missing")
+        except json.JSONDecodeError:
+            state = "missing"
+        if state != "ready":
+            raise FeaturesBuilding("Published feature generation is not ready")
+        fpath = generation_dir / ("5m" if tf == 5 else "1h") / f"{inst}.parquet"
+    else:
+        fpath = _tf_dir(layout, tf) / f"{inst}.parquet"
 
-    fpath = _tf_dir(layout, tf, is_features=is_features) / f"{inst}.parquet"
     if not fpath.is_file():
         raise NoData(f"No data file for {inst} ({tf}m, features={is_features})")
 
     # Prefer read-only DuckDB catalog view for RESEARCH when catalog exists
     view_name = f"{'features' if is_features else 'ohlcv'}_{'5m' if tf == 5 else '1h'}"
-    if split == Split.RESEARCH and layout.catalog.is_file():
+    if not is_features and split == Split.RESEARCH and layout.catalog.is_file():
         con = catalog.open_catalog(layout.catalog, read_only=True)
         try:
             exists = con.execute(
@@ -80,7 +102,7 @@ def _read_layer_parquet(
                     f"SELECT * EXCLUDE (instrument) FROM {view_name} WHERE instrument = ? ORDER BY time",
                     [inst],
                 ).fetchdf()
-                df["time"] = pd.to_datetime(df["time"], utc=True)
+                df["time"] = pd.to_datetime(df["time"], utc=True).astype("datetime64[us, UTC]")
                 return df
         finally:
             con.close()
@@ -89,11 +111,16 @@ def _read_layer_parquet(
     con = catalog.open_catalog(":memory:")
     try:
         escaped = str(fpath).replace("'", "''")
-        where = "WHERE time < TIMESTAMPTZ '2026-01-01 00:00:00+00'" if split == Split.RESEARCH else ""
-        df = con.execute(f"SELECT * FROM read_parquet('{escaped}') {where} ORDER BY time").fetchdf()
+        params: list[Any] = []
+        if split == Split.RESEARCH:
+            where = "WHERE time < ?"
+            params = [RESEARCH_END.to_pydatetime()]
+        else:
+            where = ""
+        df = con.execute(f"SELECT * FROM read_parquet('{escaped}') {where} ORDER BY time", params).fetchdf()
     finally:
         con.close()
-    df["time"] = pd.to_datetime(df["time"], utc=True)
+    df["time"] = pd.to_datetime(df["time"], utc=True).astype("datetime64[us, UTC]")
     return df
 
 
@@ -119,10 +146,10 @@ def read_features(
     return _read_layer_parquet(inst, tf, _normalize_split(split), is_features=True, _token=_token)
 
 
-def list_instruments(split: Split | str = Split.RESEARCH) -> list[str]:
+def list_instruments(split: Split | str = Split.RESEARCH, *, _token: Any = None) -> list[str]:
     """List available instruments based on data/5m/*.parquet."""
     sp = _normalize_split(split)
-    _check_split_access(sp, None)
+    _check_split_access(sp, _token)
     layout = config.paths()
     if not layout.data_5m.is_dir():
         return []
@@ -137,34 +164,118 @@ def list_instruments(split: Split | str = Split.RESEARCH) -> list[str]:
     return out
 
 
+def ingest_manifest(layout: config.VegaPaths | None = None) -> dict[str, Any]:
+    """Read the published ingest summary.  No market data is loaded."""
+    empty = {"data_id_version": DATA_ID_VERSION, "instruments": {}}
+    path = (layout or config.paths()).ingest_manifest
+    if not path.is_file():
+        return empty
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return empty
+    if not isinstance(payload, dict):
+        return empty
+    payload.setdefault("data_id_version", DATA_ID_VERSION)
+    instruments = payload.get("instruments")
+    payload["instruments"] = instruments if isinstance(instruments, dict) else {}
+    return payload
+
+
+def compute_data_id(summary: dict[str, Any]) -> str:
+    """Content digest over the per-instrument ingest summary (12 hex chars)."""
+    parts: list[str] = []
+    for inst in sorted(summary.get("instruments", {})):
+        record = summary["instruments"][inst]
+        parts.append(
+            "|".join(
+                [
+                    str(inst),
+                    str(record.get("rows", 0) or 0),
+                    str(record.get("first") or ""),
+                    str(record.get("last") or ""),
+                    str(record.get("sha256") or ""),
+                ]
+            )
+        )
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:12]
+
+
+def current_data_id(layout: config.VegaPaths | None = None) -> str:
+    """Content digest of the currently published research data."""
+    return compute_data_id(ingest_manifest(layout))
+
+
+def published_generation_id(layout: config.VegaPaths | None = None) -> str | None:
+    """Generation id currently published by the pointer, if any."""
+    path = (layout or config.paths()).features_current
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    generation_id = payload.get("generation_id")
+    return generation_id if isinstance(generation_id, str) and generation_id else None
+
+
+def features_generation_dir(layout: config.VegaPaths | None = None) -> Path | None:
+    """Directory of the published generation, or None when nothing is published."""
+    p = layout or config.paths()
+    generation_id = published_generation_id(p)
+    if generation_id is None:
+        return None
+    return p.features_generations / generation_id
+
+
+def _published_features(layout: config.VegaPaths) -> dict[str, Any]:
+    """State / feature_set_id / source_data_id of the published generation."""
+    missing = {"state": "missing", "feature_set_id": None, "source_data_id": None}
+    path = layout.features_current
+    if not path.is_file():
+        return missing
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return missing
+    if not isinstance(payload, dict):
+        return missing
+    return {
+        "state": payload.get("state", "missing"),
+        "feature_set_id": payload.get("feature_set_id"),
+        "source_data_id": payload.get("source_data_id"),
+    }
+
+
 def manifest(split: Split | str = Split.RESEARCH) -> dict[str, Any]:
-    """Return feature_set_id, state, data_id, and per-instrument row/time summary."""
+    """Return feature_set_id, state, data_id, and per-instrument row/time summary.
+
+    Only the published ingest summary is read: no market data is loaded, and the
+    rows/first/last it exposes cover the research window exclusively.
+    """
     sp = _normalize_split(split)
     _check_split_access(sp, None)
     layout = config.paths()
 
-    feat_state = "missing"
-    feature_set_id = None
-    if layout.features_manifest.is_file():
-        m = json.loads(layout.features_manifest.read_text(encoding="utf-8"))
-        feat_state = m.get("state", "missing")
-        feature_set_id = m.get("feature_set_id")
+    features_info = _published_features(layout)
+    summary = ingest_manifest(layout)
 
     data_summary: dict[str, dict[str, Any]] = {}
-    parts: list[str] = []
-    for inst in list_instruments(split=sp):
-        df = read_bars(inst, 5, split=sp)
-        rows = int(len(df))
-        first = df["time"].iloc[0].strftime("%Y-%m-%dT%H:%M:%SZ") if rows > 0 else ""
-        last = df["time"].iloc[-1].strftime("%Y-%m-%dT%H:%M:%SZ") if rows > 0 else ""
-        data_summary[inst] = {"rows": rows, "first": first, "last": last}
-        parts.append(f"{inst}|{rows}|{first}|{last}")
+    for inst in sorted(summary.get("instruments", {})):
+        record = summary["instruments"][inst]
+        data_summary[inst] = {
+            "rows": int(record.get("rows", 0) or 0),
+            "first": record.get("first") or "",
+            "last": record.get("last") or "",
+        }
 
-    data_id = hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:12]
     return {
-        "feature_set_id": feature_set_id,
-        "data_id": data_id,
-        "state": feat_state,
+        "feature_set_id": features_info["feature_set_id"],
+        "data_id": compute_data_id(summary),
+        "state": features_info["state"],
+        "source_data_id": features_info["source_data_id"],
         "data": data_summary,
     }
 

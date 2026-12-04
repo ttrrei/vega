@@ -125,13 +125,16 @@ def test_build_all_atomic_publish_lock_and_rollback(tmp_path: Path, monkeypatch:
     rep = features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=reg)
     assert rep["state"] == "ready"
     assert rep["feature_set_id"]
+    assert rep["generation_id"]
 
     df_5m = store.read_features("EUR_USD", 5, split=store.Split.RESEARCH)
     assert "ema_12" in df_5m.columns
     assert "sma_24" in df_5m.columns
 
-    old_bytes = (config.paths().features_5m / "EUR_USD.parquet").read_bytes()
+    generation_dir = config.paths().features_generations / rep["generation_id"]
+    old_bytes = (generation_dir / "5m" / "EUR_USD.parquet").read_bytes()
     old_id = rep["feature_set_id"]
+    pointer_bytes = config.paths().features_current.read_bytes()
 
     # BuildBusy if lock file exists
     lock = config.paths().features_lock
@@ -141,9 +144,9 @@ def test_build_all_atomic_publish_lock_and_rollback(tmp_path: Path, monkeypatch:
         features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=reg)
     lock.unlink()
 
-    # Staging failure restores ready manifest and keeps previous parquet byte-identical
+    # Build failure keeps the published pointer and the published bytes untouched
     def _boom(*args, **kwargs):
-        raise RuntimeError("boom during staging")
+        raise RuntimeError("boom during build")
 
     monkeypatch.setattr(features, "compute_table", _boom)
     with pytest.raises(RuntimeError, match="boom"):
@@ -152,10 +155,13 @@ def test_build_all_atomic_publish_lock_and_rollback(tmp_path: Path, monkeypatch:
     m = store.manifest(split=store.Split.RESEARCH)
     assert m["state"] == "ready"
     assert m["feature_set_id"] == old_id
-    assert (config.paths().features_5m / "EUR_USD.parquet").read_bytes() == old_bytes
+    assert config.paths().features_current.read_bytes() == pointer_bytes
+    assert (generation_dir / "5m" / "EUR_USD.parquet").read_bytes() == old_bytes
 
-    # If manifest is left in building state (simulated crash during replace), store refuses reads
-    mpath = config.paths().features_manifest
-    mpath.write_text('{"state": "building", "feature_set_id": "x"}', encoding="utf-8")
+    # A pointer that does not resolve to a published generation blocks readers
+    config.paths().features_current.write_text(
+        '{"state": "ready", "generation_id": "g9999", "feature_set_id": "x"}',
+        encoding="utf-8",
+    )
     with pytest.raises(FeaturesBuilding):
         store.read_features("EUR_USD", 5, split=store.Split.RESEARCH)

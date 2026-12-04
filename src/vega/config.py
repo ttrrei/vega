@@ -35,24 +35,24 @@ class VegaPaths:
         return self.data / "1h"
 
     @property
-    def features_5m(self) -> Path:
-        return self.data / "features" / "5m"
+    def ingest_manifest(self) -> Path:
+        return self.data / "_ingest_manifest.json"
 
     @property
-    def features_1h(self) -> Path:
-        return self.data / "features" / "1h"
+    def features_root(self) -> Path:
+        return self.data / "features"
 
     @property
-    def features_manifest(self) -> Path:
-        return self.data / "features" / "_manifest.json"
+    def features_generations(self) -> Path:
+        return self.data / "features" / "generations"
+
+    @property
+    def features_current(self) -> Path:
+        return self.data / "features" / "current.json"
 
     @property
     def features_lock(self) -> Path:
         return self.data / "features" / "features.lock"
-
-    @property
-    def features_staging(self) -> Path:
-        return self.data / "features" / ".staging"
 
     @property
     def custom_features_dir(self) -> Path:

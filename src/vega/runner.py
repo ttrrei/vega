@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib
+import platform
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -10,7 +12,13 @@ from typing import Any, Sequence
 import numpy as np
 
 from vega import compiler, config, engine, evaluate, features, schema, store
-from vega.errors import FeaturesBuilding, FeaturesChanged, HoldoutLocked
+from vega.errors import (
+    FeaturesBuilding,
+    FeaturesChanged,
+    FeaturesStale,
+    HoldoutLocked,
+    PrepLocked,
+)
 
 
 @dataclass(frozen=True)
@@ -32,6 +40,33 @@ def _git_commit() -> str | None:
         return out or None
     except Exception:
         return None
+
+
+def _git_dirty() -> bool | None:
+    """True/False when the working-tree state is known, None when git is unavailable."""
+    try:
+        out = subprocess.check_output(
+            ["git", "status", "--porcelain"],
+            cwd=str(config.repo_root()),
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except Exception:
+        return None
+    return bool(out.strip())
+
+
+def _env_versions() -> dict[str, str]:
+    """Snapshot the dependency versions that can move numeric results."""
+    versions: dict[str, str] = {"python": platform.python_version()}
+    for module_name in ("pandas", "numpy", "duckdb", "pyarrow", "talib"):
+        try:
+            module = importlib.import_module(module_name)
+        except Exception:
+            versions[module_name] = "unavailable"
+            continue
+        versions[module_name] = str(getattr(module, "__version__", "unknown"))
+    return versions
 
 
 def _collect_strategy_features(strategy: schema.Strategy) -> tuple[set[str], bool]:
@@ -64,10 +99,8 @@ def _collect_strategy_features(strategy: schema.Strategy) -> tuple[set[str], boo
 
 
 def _research_window() -> evaluate.Window:
-    import pandas as pd
-
     return evaluate.Window(
-        start=pd.Timestamp("2020-01-01T00:00:00Z"),
+        start=store.RESEARCH_START,
         end=store.RESEARCH_END,
         split="research",
     )
@@ -83,6 +116,9 @@ def run(
 ) -> RunResult:
     """Parse, compile, simulate, and evaluate a strategy across target instruments."""
     sp = store.Split(split) if not isinstance(split, store.Split) else split
+    if sp not in (store.Split.RESEARCH, store.Split.HOLDOUT):
+        # The preparation split is sealed behind store's internal token (D-H3).
+        raise PrepLocked(f"Split '{sp.value}' is not available to research runs")
     if sp == store.Split.HOLDOUT and _token is None:
         raise HoldoutLocked("Holdout split requires an authorized verification token")
 
@@ -95,6 +131,11 @@ def run(
     m_start = store.manifest(split=sp)
     if m_start.get("state") != "ready":
         raise FeaturesBuilding(f"Features manifest state is '{m_start.get('state')}', expected 'ready'")
+    if m_start.get("source_data_id") != m_start.get("data_id"):
+        raise FeaturesStale(
+            "Features were built from a different data snapshot "
+            f"({m_start.get('source_data_id')} != {m_start.get('data_id')})"
+        )
 
     window = _research_window()
     target_universe = list(instruments) if instruments is not None else store.list_instruments(split=sp)
@@ -141,6 +182,8 @@ def run(
     m_end = store.manifest(split=sp)
     if m_end.get("state") != "ready" or m_end.get("feature_set_id") != m_start.get("feature_set_id"):
         raise FeaturesChanged("Features changed or started rebuilding during run")
+    if m_end.get("source_data_id") != m_end.get("data_id"):
+        raise FeaturesStale("Data changed during run: features no longer match the data snapshot")
 
     reg_map = {s.name: s for s in reg}
     features_used = {
@@ -157,9 +200,12 @@ def run(
         "patch_id": None,
         "vega": {
             "git_commit": _git_commit(),
+            "git_dirty": _git_dirty(),
+            "data_id_version": store.DATA_ID_VERSION,
             "engine_version": engine.ENGINE_VERSION,
             "report_version": evaluate.REPORT_VERSION,
         },
+        "env": _env_versions(),
         "feature_set_id": m_start.get("feature_set_id"),
         "data_id": m_start.get("data_id"),
         "features_used": features_used,

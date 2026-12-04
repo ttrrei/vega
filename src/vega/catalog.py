@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import duckdb
@@ -28,12 +29,24 @@ def open_catalog(
     return con
 
 
-def _create_research_view(con: duckdb.DuckDBPyConnection, view_name: str, folder: Path) -> None:
+def _sql_utc_literal(moment: datetime) -> str:
+    """Render a UTC timestamp as a SQL TIMESTAMPTZ literal."""
+    value = moment.to_pydatetime() if hasattr(moment, "to_pydatetime") else moment
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S+00")
+
+
+def _create_research_view(
+    con: duckdb.DuckDBPyConnection,
+    view_name: str,
+    folder: Path,
+    research_end: datetime,
+) -> None:
     parquets = sorted(folder.glob("*.parquet"))
     if not parquets:
         con.execute(f"DROP VIEW IF EXISTS {view_name}")
         return
     glob_path = str(folder / "*.parquet").replace("'", "''")
+    cutoff = _sql_utc_literal(research_end)
     con.execute(
         f"""
         CREATE OR REPLACE VIEW {view_name} AS
@@ -41,15 +54,28 @@ def _create_research_view(con: duckdb.DuckDBPyConnection, view_name: str, folder
             * EXCLUDE (filename),
             regexp_extract(filename, '([^/]+)\\.parquet$', 1) AS instrument
         FROM read_parquet('{glob_path}', filename=true)
-        WHERE time < TIMESTAMPTZ '2026-01-01 00:00:00+00'
+        WHERE time < TIMESTAMPTZ '{cutoff}'
         """
     )
 
 
-def refresh_views(con: duckdb.DuckDBPyConnection, layout: config.VegaPaths | None = None) -> None:
-    """Create or refresh research-scoped DuckDB views over 5m/1h bars and features."""
-    p = layout or config.paths()
-    _create_research_view(con, "ohlcv_5m", p.data_5m)
-    _create_research_view(con, "ohlcv_1h", p.data_1h)
-    _create_research_view(con, "features_5m", p.features_5m)
-    _create_research_view(con, "features_1h", p.features_1h)
+def refresh_views(
+    con: duckdb.DuckDBPyConnection,
+    layout: config.VegaPaths,
+    research_end: datetime,
+    features_dir: Path | None = None,
+) -> None:
+    """Create or refresh research-scoped DuckDB views over 5m/1h bars and features.
+
+    The research boundary is supplied by the caller: store owns the constant and
+    catalog must not import store (that would invert the dependency direction).
+    """
+    _create_research_view(con, "ohlcv_5m", layout.data_5m, research_end)
+    _create_research_view(con, "ohlcv_1h", layout.data_1h, research_end)
+    if features_dir is None:
+        con.execute("DROP VIEW IF EXISTS features_5m")
+        con.execute("DROP VIEW IF EXISTS features_1h")
+        return
+    generation = Path(features_dir)
+    _create_research_view(con, "features_5m", generation / "5m", research_end)
+    _create_research_view(con, "features_1h", generation / "1h", research_end)

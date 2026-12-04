@@ -158,10 +158,13 @@ def test_runner_manifest_checks_and_runs_rejects_holdout_split(tmp_path: Path) -
     with pytest.raises(WrongSplit):
         runs.write_run("trend_breakout", "t1", R0_STRATEGY_YAML, res)
 
-    # Features building state aborts runner
-    mpath = config.paths().features_manifest
+    # A published pointer that is not "ready" aborts the runner
+    mpath = config.paths().features_current
     orig_manifest = mpath.read_text(encoding="utf-8")
-    mpath.write_text('{"state": "building", "feature_set_id": "abc"}', encoding="utf-8")
+    mpath.write_text(
+        '{"state": "building", "generation_id": "g0001", "feature_set_id": "abc"}',
+        encoding="utf-8",
+    )
     with pytest.raises(FeaturesBuilding):
         runner.run(R0_STRATEGY_YAML, split=store.Split.RESEARCH, instruments=["EUR_USD"], registry=reg)
 
@@ -170,7 +173,10 @@ def test_runner_manifest_checks_and_runs_rejects_holdout_split(tmp_path: Path) -
     orig_cov = store.coverage
 
     def _mutate_manifest_during_cov(win):
-        mpath.write_text('{"state": "ready", "feature_set_id": "changed_id"}', encoding="utf-8")
+        mpath.write_text(
+            '{"state": "ready", "generation_id": "g0001", "feature_set_id": "changed_id"}',
+            encoding="utf-8",
+        )
         return orig_cov(win)
 
     import unittest.mock

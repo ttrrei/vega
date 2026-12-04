@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,8 +17,15 @@ import talib
 import yaml
 
 from vega import catalog, config, store
-from vega.errors import BadPrice, BuildBusy, DuplicateFeature, MissingColumns
+from vega.errors import (
+    BadPrice,
+    BuildBusy,
+    DuplicateFeature,
+    MissingColumns,
+    PartialBuild,
+)
 from vega.schema import FeatureSpec
+from vega.store import _PREP_TOKEN
 
 
 def _load_yaml_specs(folder: Path) -> list[FeatureSpec]:
@@ -152,16 +160,59 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def _next_generation_id(layout: config.VegaPaths) -> str:
+    """Monotonic generation id: g0001, g0002, ..."""
+    highest = 0
+    if layout.features_generations.is_dir():
+        for child in layout.features_generations.iterdir():
+            match = re.match(r"^g(\d+)$", child.name)
+            if match:
+                highest = max(highest, int(match.group(1)))
+    return f"g{highest + 1:04d}"
+
+
+def _write_current_pointer(layout: config.VegaPaths, payload: dict[str, Any]) -> None:
+    """Atomically switch the published generation pointer."""
+    path = layout.features_current
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.tmp.{os.getpid()}"
+    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _cleanup_generations(layout: config.VegaPaths, keep: set[str]) -> None:
+    """Delete every generation except the published one and its predecessor."""
+    if not layout.features_generations.is_dir():
+        return
+    for child in sorted(layout.features_generations.iterdir()):
+        if child.is_dir() and child.name not in keep:
+            shutil.rmtree(child, ignore_errors=True)
+
+
 def build_all(
     tfs: Sequence[int] = (5, 60),
     instruments: Sequence[str] | None = None,
     registry: Sequence[FeatureSpec] | None = None,
 ) -> dict[str, Any]:
-    """Rebuild feature tables atomically across instruments via staging -> publish."""
+    """Rebuild every instrument into a fresh generation, then publish it atomically.
+
+    Publishing is a full build only: a subset would leave the published set
+    inconsistent with the data (D-H1).
+    """
     layout = config.paths()
     reg = list(registry) if registry is not None else list_features()
     fset_id = compute_feature_set_id(reg)
-    target_insts = list(instruments) if instruments is not None else store.list_instruments(split=store.Split.PREP)
+
+    all_insts = sorted(set(store.list_instruments(split=store.Split.PREP, _token=_PREP_TOKEN)))
+    if instruments is None:
+        target_insts = all_insts
+    else:
+        target_insts = sorted(set(instruments))
+        if target_insts != all_insts:
+            raise PartialBuild(
+                "Feature publishing is full-build only: requested "
+                f"{target_insts} but the data holds {all_insts}"
+            )
 
     lock_path = layout.features_lock
     lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -172,72 +223,57 @@ def build_all(
     except FileExistsError as exc:
         raise BuildBusy("Feature build lock already held") from exc
 
-    manifest_path = layout.features_manifest
-    prev_manifest_text = manifest_path.read_text(encoding="utf-8") if manifest_path.is_file() else None
-    staging_root = layout.features_staging
+    generation_id = _next_generation_id(layout)
+    generation_dir = layout.features_generations / generation_id
+    previous_generation_id = store.published_generation_id(layout)
 
     try:
-        if staging_root.exists():
-            shutil.rmtree(staging_root)
-        staging_root.mkdir(parents=True, exist_ok=True)
+        if generation_dir.exists():
+            shutil.rmtree(generation_dir)
+        for tf in tfs:
+            (generation_dir / ("5m" if tf == 5 else "1h")).mkdir(parents=True, exist_ok=True)
 
-        # Mark manifest as building before any publish action
-        _atomic_write_json(
-            manifest_path,
-            {
-                "state": "building",
-                "feature_set_id": fset_id,
-                "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            },
-        )
-
-        # Stage all instruments & timeframes
-        try:
-            for tf in tfs:
-                tf_label = "5m" if tf == 5 else "1h"
-                stage_tf_dir = staging_root / tf_label
-                stage_tf_dir.mkdir(parents=True, exist_ok=True)
-                for inst in target_insts:
-                    bars = store.read_bars(inst, tf, split=store.Split.PREP)
-                    feats = compute_table(bars, reg, tf)
-                    feats.to_parquet(stage_tf_dir / f"{inst}.parquet", index=False)
-        except Exception:
-            # Staging failure: restore previous manifest and leave published files untouched
-            if prev_manifest_text is not None:
-                tmp = manifest_path.parent / f".{manifest_path.name}.tmp.{os.getpid()}"
-                tmp.write_text(prev_manifest_text, encoding="utf-8")
-                os.replace(tmp, manifest_path)
-            elif manifest_path.is_file():
-                manifest_path.unlink()
-            if staging_root.exists():
-                shutil.rmtree(staging_root, ignore_errors=True)
-            raise
-
-        # Publish staged files while state remains 'building'
         for tf in tfs:
             tf_label = "5m" if tf == 5 else "1h"
-            dest_dir = layout.features_5m if tf == 5 else layout.features_1h
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            stage_tf_dir = staging_root / tf_label
-            for staged_file in sorted(stage_tf_dir.glob("*.parquet")):
-                os.replace(staged_file, dest_dir / staged_file.name)
+            for inst in target_insts:
+                bars = store.read_bars(inst, tf, split=store.Split.PREP, _token=_PREP_TOKEN)
+                feats = compute_table(bars, reg, tf)
+                feats.to_parquet(generation_dir / tf_label / f"{inst}.parquet", index=False)
 
-        if staging_root.exists():
-            shutil.rmtree(staging_root, ignore_errors=True)
+        source_data_id = store.current_data_id()
+        updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        generation_manifest = {
+            "state": "ready",
+            "generation_id": generation_id,
+            "feature_set_id": fset_id,
+            "source_data_id": source_data_id,
+            "updated_at": updated_at,
+        }
+        _atomic_write_json(generation_dir / "_manifest.json", generation_manifest)
+
+        # Publish: flip the pointer first, then move the views, and only then
+        # drop the generations older than the predecessor - the previous
+        # generation must stay readable until the views have moved (D-H1).
+        _write_current_pointer(layout, dict(generation_manifest))
 
         con = catalog.open_catalog(layout.catalog, read_only=False)
         try:
-            catalog.refresh_views(con, layout)
+            catalog.refresh_views(con, layout, store.RESEARCH_END, generation_dir)
         finally:
             con.close()
 
-        final_manifest = {
-            "state": "ready",
-            "feature_set_id": fset_id,
-            "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }
-        _atomic_write_json(manifest_path, final_manifest)
-        return final_manifest
+        keep = {generation_id}
+        if previous_generation_id:
+            keep.add(previous_generation_id)
+        _cleanup_generations(layout, keep)
+
+        return dict(generation_manifest)
+    except Exception:
+        # A failed build must not leave a half-written generation behind, and
+        # it must never delete the generation the pointer still refers to.
+        if store.published_generation_id(layout) != generation_id and generation_dir.exists():
+            shutil.rmtree(generation_dir, ignore_errors=True)
+        raise
     finally:
         if lock_path.is_file():
             lock_path.unlink()
