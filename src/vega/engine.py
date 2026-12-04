@@ -1,0 +1,223 @@
+"""Pure deterministic Bid/Ask trade execution engine."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from vega.errors import (
+    BadPrice,
+    DuplicateTime,
+    LengthMismatch,
+    MissingQuoteColumns,
+    UnsortedBars,
+)
+
+REQUIRED_QUOTE_COLUMNS = ("bid_o", "bid_l", "ask_o", "ask_h")
+ENGINE_VERSION = "1"
+TRADES_COLUMNS = [
+    "instrument",
+    "side",
+    "signal_time",
+    "entry_time",
+    "entry_price",
+    "exit_time",
+    "exit_price",
+    "exit_reason",
+    "net_return",
+    "max_adverse",
+    "bars_held",
+]
+
+
+@dataclass(frozen=True)
+class Rules:
+    """Engine execution constants."""
+
+    stop_loss_pct: float = 0.02
+
+
+@dataclass(frozen=True)
+class Signals:
+    """Compiled boolean entry/exit arrays aligned to bars."""
+
+    entry_long: np.ndarray
+    entry_short: np.ndarray
+    exit_long: np.ndarray
+    exit_short: np.ndarray
+    timeframe_minutes: int = 5
+
+
+def _empty_trades() -> pd.DataFrame:
+    return pd.DataFrame({
+        "instrument": pd.Series(dtype="object"),
+        "side": pd.Series(dtype="object"),
+        "signal_time": pd.Series(dtype="datetime64[ns, UTC]"),
+        "entry_time": pd.Series(dtype="datetime64[ns, UTC]"),
+        "entry_price": pd.Series(dtype="float64"),
+        "exit_time": pd.Series(dtype="datetime64[ns, UTC]"),
+        "exit_price": pd.Series(dtype="float64"),
+        "exit_reason": pd.Series(dtype="object"),
+        "net_return": pd.Series(dtype="float64"),
+        "max_adverse": pd.Series(dtype="float64"),
+        "bars_held": pd.Series(dtype="int64"),
+    })
+
+
+def _validate_inputs(bars: pd.DataFrame, signals: Signals) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, pd.DatetimeIndex]:
+    missing = [c for c in ("time", *REQUIRED_QUOTE_COLUMNS) if c not in bars.columns]
+    if missing:
+        raise MissingQuoteColumns(f"Missing required quote columns: {missing}")
+
+    n = len(bars)
+    for name, arr in (
+        ("entry_long", signals.entry_long),
+        ("entry_short", signals.entry_short),
+        ("exit_long", signals.exit_long),
+        ("exit_short", signals.exit_short),
+    ):
+        if len(arr) != n:
+            raise LengthMismatch(f"Signal {name} length {len(arr)} != bars length {n}")
+
+    times = pd.to_datetime(bars["time"], utc=True)
+    if times.isna().any():
+        raise UnsortedBars("Bars contain NaT timestamps")
+
+    times_ns = pd.DatetimeIndex(times).asi8
+    if n > 1:
+        diffs = np.diff(times_ns)
+        if np.any(diffs < 0):
+            raise UnsortedBars("Bars time column must be strictly ascending")
+        if np.any(diffs == 0) or len(np.unique(times_ns)) != n:
+            raise DuplicateTime("Bars time column contains duplicate timestamps")
+
+    bid_o = bars["bid_o"].to_numpy(dtype=np.float64, copy=False)
+    bid_l = bars["bid_l"].to_numpy(dtype=np.float64, copy=False)
+    ask_o = bars["ask_o"].to_numpy(dtype=np.float64, copy=False)
+    ask_h = bars["ask_h"].to_numpy(dtype=np.float64, copy=False)
+
+    for col_name, arr in (("bid_o", bid_o), ("bid_l", bid_l), ("ask_o", ask_o), ("ask_h", ask_h)):
+        if not np.isfinite(arr).all() or np.any(arr <= 0.0):
+            raise BadPrice(f"Non-finite or non-positive price in {col_name}")
+
+    return bid_o, bid_l, ask_o, ask_h, pd.DatetimeIndex(times)
+
+
+def simulate(bars: pd.DataFrame, signals: Signals, instrument: str, rules: Rules = Rules()) -> pd.DataFrame:
+    """Simulate Bid/Ask trade execution for a single instrument."""
+    bid_o, bid_l, ask_o, ask_h, times = _validate_inputs(bars, signals)
+    n = len(bars)
+    if n == 0:
+        return _empty_trades()
+
+    entry_long = np.asarray(signals.entry_long, dtype=bool)
+    entry_short = np.asarray(signals.entry_short, dtype=bool)
+    exit_long = np.asarray(signals.exit_long, dtype=bool)
+    exit_short = np.asarray(signals.exit_short, dtype=bool)
+    tf_delta = pd.Timedelta(minutes=signals.timeframe_minutes)
+
+    records: list[dict[str, object]] = []
+    pending_entry: str | None = None
+    pending_signal_time: pd.Timestamp | None = None
+    pending_exit = False
+
+    in_pos = False
+    side = ""
+    signal_time: pd.Timestamp | None = None
+    entry_time: pd.Timestamp | None = None
+    entry_price = 0.0
+    stop_price = 0.0
+    worst_quote = 0.0
+    bars_held = 0
+
+    def _close_trade(exit_t: pd.Timestamp, exit_px: float, reason: str) -> None:
+        nonlocal in_pos, pending_exit
+        if side == "long":
+            net_ret = exit_px / entry_price - 1.0
+            final_worst = min(worst_quote, exit_px)
+            mae = max(0.0, (entry_price - final_worst) / entry_price)
+        else:
+            net_ret = 1.0 - exit_px / entry_price
+            final_worst = max(worst_quote, exit_px)
+            mae = max(0.0, (final_worst - entry_price) / entry_price)
+
+        records.append({
+            "instrument": instrument,
+            "side": side,
+            "signal_time": signal_time,
+            "entry_time": entry_time,
+            "entry_price": entry_price,
+            "exit_time": exit_t,
+            "exit_price": exit_px,
+            "exit_reason": reason,
+            "net_return": net_ret,
+            "max_adverse": mae,
+            "bars_held": bars_held,
+        })
+        in_pos = False
+        pending_exit = False
+
+    for i in range(n):
+        bar_time = times[i]
+
+        # 1. Execute queued entry at bar open when flat
+        if not in_pos and pending_entry is not None:
+            in_pos = True
+            side = pending_entry
+            signal_time = pending_signal_time
+            entry_time = bar_time
+            pending_entry = None
+            pending_signal_time = None
+            pending_exit = False
+            bars_held = 0
+            if side == "long":
+                entry_price = float(ask_o[i])
+                stop_price = entry_price * (1.0 - rules.stop_loss_pct)
+                worst_quote = entry_price
+            else:
+                entry_price = float(bid_o[i])
+                stop_price = entry_price * (1.0 + rules.stop_loss_pct)
+                worst_quote = entry_price
+
+        # 2. Manage open position (including entry bar)
+        if in_pos:
+            if side == "long":
+                if bid_o[i] <= stop_price:
+                    _close_trade(bar_time, float(bid_o[i]), "stop_gap")
+                elif pending_exit:
+                    _close_trade(bar_time, float(bid_o[i]), "structure_exit")
+                elif bid_l[i] <= stop_price:
+                    bars_held += 1
+                    _close_trade(bar_time, stop_price, "stop_loss")
+                else:
+                    worst_quote = min(worst_quote, float(bid_l[i]))
+                    bars_held += 1
+                    if exit_long[i]:
+                        pending_exit = True
+            else:
+                if ask_o[i] >= stop_price:
+                    _close_trade(bar_time, float(ask_o[i]), "stop_gap")
+                elif pending_exit:
+                    _close_trade(bar_time, float(ask_o[i]), "structure_exit")
+                elif ask_h[i] >= stop_price:
+                    bars_held += 1
+                    _close_trade(bar_time, stop_price, "stop_loss")
+                else:
+                    worst_quote = max(worst_quote, float(ask_h[i]))
+                    bars_held += 1
+                    if exit_short[i]:
+                        pending_exit = True
+
+        # 3. At bar close, if flat (including closed on this bar), evaluate entry
+        if not in_pos:
+            el = bool(entry_long[i])
+            es = bool(entry_short[i])
+            if el ^ es:
+                pending_entry = "long" if el else "short"
+                pending_signal_time = bar_time + tf_delta
+
+    if not records:
+        return _empty_trades()
+    return pd.DataFrame.from_records(records, columns=TRADES_COLUMNS)

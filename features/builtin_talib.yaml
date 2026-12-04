@@ -1,0 +1,24 @@
+category: builtin_talib
+features:
+  - name: ema_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 11
+    enabled: true
+    params:
+      func: EMA
+      timeperiod: 12
+    description: "12-period exponential moving average of mid close"
+  - name: sma_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 23
+    enabled: true
+    params:
+      func: SMA
+      timeperiod: 24
+    description: "24-period simple moving average of mid close"

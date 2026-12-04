@@ -1,0 +1,9 @@
+oci:
+  data_par_url: "https://objectstorage.example.oraclecloud.com/p/REPLACE_ME/n/ns/b/bucket/o/moneta_prices_m1.zip"
+
+paths:
+  home: "~/.vega"
+
+duckdb:
+  threads: 12
+  memory_limit: "24GB"
