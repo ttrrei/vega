@@ -5,21 +5,33 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import urllib.error
+import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
+from urllib.parse import urlparse
 
 import numpy as np
 import pandas as pd
 
 from vega import catalog, config, store
-from vega.errors import CorruptRow, MissingColumns
+from vega.errors import CorruptRow, MissingColumns, NoData, PARExpired, VegaError
 
 PRICE_GROUPS = ("mid", "bid", "ask")
 OHLC_SUFFIXES = ("o", "h", "l", "c")
 PRICE_COLUMNS = tuple(f"{g}_{s}" for g in PRICE_GROUPS for s in OHLC_SUFFIXES)
 REQUIRED_1M_COLUMNS = ("instrument", "is_complete", "time", "volume", *PRICE_COLUMNS)
+REQUIRED_BAR_COLUMNS = ("time", "volume", "n_bars", *PRICE_COLUMNS)
+
+TARGET_UNIVERSE: tuple[str, ...] = (
+    "AUD_USD", "EUR_USD", "GBP_USD", "NZD_USD", "USD_CAD", "USD_CHF", "USD_JPY",
+    "BTC_USD", "ETH_USD",
+    "CN50_USD", "DE30_EUR", "HK33_HKD", "JP225_USD", "NAS100_USD", "SPX500_USD", "UK100_GBP", "US30_USD",
+    "BCO_USD", "WTICO_USD",
+    "XAG_USD", "XAU_USD",
+)
 
 
 @dataclass(frozen=True)
@@ -27,6 +39,21 @@ class CleanStats:
     rows_in: int
     rows_out: int
     dropped: dict[str, int]
+
+
+@dataclass(frozen=True)
+class AuditReport:
+    ok: bool
+    reasons: list[str]
+    instrument: str | None
+    first: str | None
+    last: str | None
+    rows: dict[str, int]
+    dropped: dict[str, int] | None
+    gaps: dict[str, Any]
+    spread_quantiles: dict[str, float]
+    zero_volume_share: float | None
+    instruments: dict[str, AuditReport] | None = None
 
 
 _TRUE_LITERALS = frozenset({"true", "1"})
@@ -279,6 +306,7 @@ def ingest(
                 "first": first_research,
                 "last": last_research,
                 "sha256": digest,
+                "dropped": stats.dropped,
             }
 
             first_ts = cleaned["time"].iloc[0].strftime("%Y-%m-%dT%H:%M:%SZ") if len(cleaned) > 0 else None
@@ -301,3 +329,306 @@ def ingest(
         con.close()
 
     return reports
+
+
+def _inject_ssl_truststore() -> None:
+    try:
+        import truststore  # type: ignore[import-not-found]
+    except ImportError:
+        return
+    truststore.inject_into_ssl()
+
+
+def _is_readable_zip(path: Path) -> bool:
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            zf.namelist()
+        return True
+    except (zipfile.BadZipFile, OSError):
+        return False
+
+
+def _parse_content_length(headers: Any) -> int | None:
+    raw = headers.get("Content-Length") if headers is not None else None
+    if raw is None:
+        return None
+    try:
+        val = int(raw)
+        return val if val >= 0 else None
+    except ValueError:
+        return None
+
+
+def pull(cfg: config.Config, dest_dir: Path | str | None = None) -> Path:
+    """Download raw M1 zip from OCI PAR URL idempotently with integrity verification."""
+    url = cfg.oci_data_par_url
+    if not url or not url.strip():
+        raise VegaError("Missing oci.data_par_url in config", code="ConfigMissing")
+
+    _inject_ssl_truststore()
+    redacted = config.redact_url(url)
+    parsed = urlparse(url)
+    filename = Path(parsed.path).name or "moneta_prices_m1.zip"
+    target_dir = Path(dest_dir) if dest_dir is not None else config.paths(cfg.home_dir).data / "raw"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    dest_file = target_dir / filename
+
+    # Idempotent HEAD check
+    expected_size: int | None = None
+    head_req = urllib.request.Request(url, method="HEAD")
+    try:
+        with urllib.request.urlopen(head_req, timeout=30) as resp:
+            expected_size = _parse_content_length(resp.headers)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (403, 404):
+            raise PARExpired(f"PAR URL may be expired (HTTP {exc.code}): {redacted}") from exc
+        if exc.code != 405:
+            raise VegaError(f"HEAD failed for {redacted} (HTTP {exc.code})", code="DownloadFailed") from exc
+    except (urllib.error.URLError, OSError) as exc:
+        raise VegaError(f"Network error accessing {redacted}: {type(exc).__name__}", code="DownloadFailed") from exc
+
+    if (
+        dest_file.is_file()
+        and expected_size is not None
+        and dest_file.stat().st_size == expected_size
+        and _is_readable_zip(dest_file)
+    ):
+        return dest_file
+
+    tmp_file = target_dir / f".{filename}.tmp.{os.getpid()}"
+    downloaded = 0
+    get_expected: int | None = expected_size
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=300) as resp:
+            hdr_len = _parse_content_length(resp.headers)
+            if hdr_len is not None:
+                get_expected = hdr_len
+            with open(tmp_file, "wb") as out:
+                while True:
+                    chunk = resp.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    downloaded += len(chunk)
+
+        if get_expected is not None and downloaded != get_expected:
+            raise VegaError(
+                f"Downloaded size {downloaded} != expected {get_expected} from {redacted}",
+                code="CorruptDownload",
+            )
+
+        try:
+            with zipfile.ZipFile(tmp_file, "r") as zf:
+                bad_member = zf.testzip()
+                if bad_member is not None or len(zf.namelist()) == 0:
+                    raise VegaError(f"Corrupt zip archive from {redacted}", code="CorruptDownload")
+        except zipfile.BadZipFile as exc:
+            raise VegaError(f"Invalid zip archive from {redacted}", code="CorruptDownload") from exc
+
+        os.replace(tmp_file, dest_file)
+        return dest_file
+    except urllib.error.HTTPError as exc:
+        if tmp_file.exists():
+            tmp_file.unlink()
+        if exc.code in (403, 404):
+            raise PARExpired(f"PAR URL may be expired (HTTP {exc.code}): {redacted}") from exc
+        raise VegaError(f"Download failed from {redacted} (HTTP {exc.code})", code="DownloadFailed") from exc
+    except VegaError:
+        if tmp_file.exists():
+            tmp_file.unlink()
+        raise
+    except (urllib.error.URLError, OSError) as exc:
+        if tmp_file.exists():
+            tmp_file.unlink()
+        raise VegaError(f"Download failed from {redacted}: {type(exc).__name__}", code="DownloadFailed") from exc
+
+
+def _check_layer_frame(df: pd.DataFrame, tf_label: str, *, require_n_bars: bool) -> list[str]:
+    reasons: list[str] = []
+    req_cols = REQUIRED_BAR_COLUMNS if require_n_bars else ("time", "volume", *PRICE_COLUMNS)
+    missing = [c for c in req_cols if c not in df.columns]
+    if missing:
+        reasons.append(f"missing_columns:{tf_label}")
+        return reasons
+
+    if len(df) == 0:
+        reasons.append(f"empty:{tf_label}")
+        return reasons
+
+    for col in PRICE_COLUMNS:
+        vals = pd.to_numeric(df[col], errors="coerce").to_numpy(dtype=np.float64, copy=False)
+        if not np.isfinite(vals).all() or np.any(vals <= 0.0):
+            reasons.append(f"bad_price:{tf_label}")
+            break
+
+    for s in OHLC_SUFFIXES:
+        ask = pd.to_numeric(df[f"ask_{s}"], errors="coerce").to_numpy(dtype=np.float64, copy=False)
+        bid = pd.to_numeric(df[f"bid_{s}"], errors="coerce").to_numpy(dtype=np.float64, copy=False)
+        if np.any(ask < bid):
+            reasons.append(f"crossed:{tf_label}")
+            break
+
+    for g in PRICE_GROUPS:
+        o = pd.to_numeric(df[f"{g}_o"], errors="coerce").to_numpy(dtype=np.float64, copy=False)
+        h = pd.to_numeric(df[f"{g}_h"], errors="coerce").to_numpy(dtype=np.float64, copy=False)
+        l = pd.to_numeric(df[f"{g}_l"], errors="coerce").to_numpy(dtype=np.float64, copy=False)
+        c = pd.to_numeric(df[f"{g}_c"], errors="coerce").to_numpy(dtype=np.float64, copy=False)
+        if np.any((h < np.maximum(o, c)) | (l > np.minimum(o, c)) | (h < l)):
+            reasons.append(f"bad_ohlc:{tf_label}")
+            break
+
+    times = pd.to_datetime(df["time"], utc=True, errors="coerce")
+    if times.isna().any():
+        reasons.append(f"corrupt_time:{tf_label}")
+    elif len(times) > 1:
+        ns = pd.DatetimeIndex(times).asi8
+        if len(np.unique(ns)) != len(ns):
+            reasons.append(f"duplicate_time:{tf_label}")
+        elif np.any(np.diff(ns) < 0):
+            reasons.append(f"unsorted_time:{tf_label}")
+
+    return reasons
+
+
+def _audit_single(inst: str, layout: config.VegaPaths, *, use_store_prep: bool) -> AuditReport:
+    reasons: list[str] = []
+    rows_by_layer: dict[str, int] = {"1m": 0, "5m": 0, "1h": 0}
+    frames: dict[str, pd.DataFrame] = {}
+
+    p_1m = layout.data_1m / f"{inst}.parquet"
+    if not p_1m.is_file():
+        reasons.append("missing_layer:1m")
+    else:
+        df_1m = pd.read_parquet(p_1m)
+        rows_by_layer["1m"] = int(len(df_1m))
+        frames["1m"] = df_1m
+        reasons.extend(_check_layer_frame(df_1m, "1m", require_n_bars=False))
+
+    for tf, label in ((5, "5m"), (60, "1h")):
+        if use_store_prep:
+            try:
+                df_tf = store.read_bars(inst, tf, split=store.Split.PREP, _token=store._PREP_TOKEN)
+            except NoData:
+                reasons.append(f"missing_layer:{label}")
+                continue
+        else:
+            p_tf = (layout.data_5m if tf == 5 else layout.data_1h) / f"{inst}.parquet"
+            if not p_tf.is_file():
+                reasons.append(f"missing_layer:{label}")
+                continue
+            df_tf = pd.read_parquet(p_tf)
+
+        rows_by_layer[label] = int(len(df_tf))
+        frames[label] = df_tf
+        reasons.extend(_check_layer_frame(df_tf, label, require_n_bars=True))
+
+    first_iso: str | None = None
+    last_iso: str | None = None
+    gaps: dict[str, Any] = {"count": 0, "max_minutes": 0.0, "p50_minutes": 0.0, "p95_minutes": 0.0}
+    df_5m = frames.get("5m")
+    if df_5m is not None and len(df_5m) > 0 and "time" in df_5m.columns:
+        t5 = pd.to_datetime(df_5m["time"], utc=True, errors="coerce").dropna().sort_values()
+        if len(t5) > 0:
+            first_iso = t5.iloc[0].strftime("%Y-%m-%dT%H:%M:%SZ")
+            last_iso = t5.iloc[-1].strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        t_res = t5[(t5 >= store.RESEARCH_START) & (t5 < store.RESEARCH_END)]
+        if len(t_res) == 0:
+            reasons.append("window_uncovered:no_research_rows")
+        else:
+            if t_res.iloc[0] > store.RESEARCH_START + pd.Timedelta(days=7):
+                reasons.append("window_uncovered:start")
+            if t_res.iloc[-1] < store.RESEARCH_END - pd.Timedelta(days=7):
+                reasons.append("window_uncovered:end")
+            if len(t_res) > 1:
+                diffs_min = t_res.diff().dropna().dt.total_seconds().to_numpy(dtype=np.float64) / 60.0
+                gap_vals = diffs_min[diffs_min > 5.0] - 5.0
+                if gap_vals.size > 0:
+                    gaps = {
+                        "count": int(gap_vals.size),
+                        "max_minutes": float(np.max(gap_vals)),
+                        "p50_minutes": float(np.percentile(gap_vals, 50)),
+                        "p95_minutes": float(np.percentile(gap_vals, 95)),
+                    }
+    else:
+        reasons.append("window_uncovered:no_5m_bars")
+
+    spread_quantiles: dict[str, float] = {}
+    zero_volume_share: float | None = None
+    stat_frame = frames.get("1m") if "1m" in frames else frames.get("5m")
+    if stat_frame is not None and len(stat_frame) > 0:
+        if "ask_c" in stat_frame.columns and "bid_c" in stat_frame.columns:
+            spread = (
+                pd.to_numeric(stat_frame["ask_c"], errors="coerce")
+                - pd.to_numeric(stat_frame["bid_c"], errors="coerce")
+            ).dropna().to_numpy(dtype=np.float64)
+            if spread.size > 0:
+                spread_quantiles = {
+                    "p05": float(np.percentile(spread, 5)),
+                    "p50": float(np.percentile(spread, 50)),
+                    "p95": float(np.percentile(spread, 95)),
+                    "max": float(np.max(spread)),
+                }
+        if "volume" in stat_frame.columns:
+            vols = pd.to_numeric(stat_frame["volume"], errors="coerce").dropna().to_numpy(dtype=np.float64)
+            if vols.size > 0:
+                zero_volume_share = float(np.mean(vols == 0.0))
+
+    dropped: dict[str, int] | None = None
+    manifest_summary = store.ingest_manifest(layout)
+    inst_entry = manifest_summary.get("instruments", {}).get(inst)
+    if isinstance(inst_entry, dict) and isinstance(inst_entry.get("dropped"), dict):
+        dropped = {str(k): int(v) for k, v in inst_entry["dropped"].items()}
+
+    return AuditReport(
+        ok=(len(reasons) == 0),
+        reasons=reasons,
+        instrument=inst,
+        first=first_iso,
+        last=last_iso,
+        rows=rows_by_layer,
+        dropped=dropped,
+        gaps=gaps,
+        spread_quantiles=spread_quantiles,
+        zero_volume_share=zero_volume_share,
+    )
+
+
+def audit(
+    inst: str | None = None,
+    *,
+    data_dir: Path | str | None = None,
+    universe: Sequence[str] = TARGET_UNIVERSE,
+) -> AuditReport:
+    """Audit a single instrument or the full 21-instrument pool across 1m/5m/1h layers."""
+    use_store_prep = data_dir is None
+    layout = config.paths() if data_dir is None else config.VegaPaths(root=Path(data_dir))
+
+    if inst is not None:
+        return _audit_single(inst, layout, use_store_prep=use_store_prep)
+
+    per_inst: dict[str, AuditReport] = {}
+    all_reasons: list[str] = []
+    for symbol in universe:
+        rep = _audit_single(symbol, layout, use_store_prep=use_store_prep)
+        per_inst[symbol] = rep
+        for r in rep.reasons:
+            all_reasons.append(f"{symbol}:{r}")
+
+    return AuditReport(
+        ok=(len(all_reasons) == 0),
+        reasons=all_reasons,
+        instrument=None,
+        first=None,
+        last=None,
+        rows={
+            "1m": sum(r.rows["1m"] for r in per_inst.values()),
+            "5m": sum(r.rows["5m"] for r in per_inst.values()),
+            "1h": sum(r.rows["1h"] for r in per_inst.values()),
+        },
+        dropped=None,
+        gaps={},
+        spread_quantiles={},
+        zero_volume_share=None,
+        instruments=per_inst,
+    )
