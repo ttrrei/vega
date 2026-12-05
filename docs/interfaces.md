@@ -1,4 +1,4 @@
-# Vega 接口定义（v0.2.16）
+# Vega 接口定义（v0.2.18）
 
 > 本文件是**各步骤、各接口、各功能的唯一定义**。规格（做什么）见 `requirements.md`；这里定"怎么接"。
 > 标记：**【定】**＝规格或你已决定；**【建议】**＝我的提议；**【待定】**＝需要你拍板，集中在 §9，每条都带默认建议，回复"按建议"即可。
@@ -215,7 +215,7 @@ rank_key:    [geomean_of_geomeans, median_of_medians, -hard_stops, -mae_gt_0_5pc
 - **`failed` 标的**【v0.2.15，独立复算任务 4 样例后裁决】：`median`、`geomean` 为 `null`，**`geomean_note` 也为 `null`**（`no_trades` 只表示"运行正常但没有交易"；失败由 `status` 与 `error` 表达，不能被当成零交易数进 `n_zero_trade`），`profitable=false`，`entries_by_year` 逐年零补齐。`geomean_note` 的取值只有 `null`、`"no_trades"`、`"negative_factor"`。
 - **零开仓周**：`entries=0` 时 `long`、`short`、`active_instruments` 为 0，`top_instrument_share=null`（零分母无定义）。
 - **`goals[].description` 的固定字面量**（人读文案，逐字固定，以便跨实现比对）：G1 `Profitable instruments`、G2 `Instrument-year coverage`、G3 `Weekly entries`、G4 `Both directions`、G5 `After removing strongest`。
-- `goals[]` 每项 `{id, description, target, actual, met, gap}`：G1 `target=11`、`actual`＝盈利标的数、`gap=max(0,11−actual)`；G2 `target=24`、`actual`＝达标格数（共 `|universe|×|years|` 格）、`gap`＝不达标格数；**无可评估年**（`years=[]`，如留出窗口不足一整年）时 `met`、`actual`、`gap` 全为 `null`（G2 不适用）；G3 `target=5`、`actual`＝开仓 ≥5 笔的 `ok` 周数（`ok` 周总数见 `weeks.coverage.ge5.of`）、`gap`＝未达标周数，无 `ok` 周时 `met`、`actual`、`gap` 都为 `null`；G4 `target="long+short"`、`actual={long, short}`（两个方向的开仓笔数）、`gap` 为 0 或 1；G5 `target="median>0 and geomean>0"`、`actual={median, geomean}`（剔除最强后的两项）、**`gap=null`**；`strip_best=null` 时 `met`、`actual` 也都为 `null`。`goals_all_met`＝全部 `met` 为 `true`（`null` 视为未达成）。
+- `goals[]` 每项 `{id, description, target, actual, met, gap}`：G1 `target=15`（常量 `G1_MIN_PROFITABLE = 15`，正式达标与放行留出门槛；门禁 A 的 A2 探针"有信号"底线另按 `≥11` 判定）、`actual`＝盈利标的数、`gap=max(0,15−actual)`；G2 `target=24`、`actual`＝达标格数（共 `|universe|×|years|` 格）、`gap`＝不达标格数；**无可评估年**（`years=[]`，如留出窗口不足一整年）时 `met`、`actual`、`gap` 全为 `null`（G2 不适用）；G3 `target=5`、`actual`＝开仓 ≥5 笔的 `ok` 周数（`ok` 周总数见 `weeks.coverage.ge5.of`）、`gap`＝未达标周数，无 `ok` 周时 `met`、`actual`、`gap` 都为 `null`；G4 `target="long+short"`、`actual={long, short}`（两个方向的开仓笔数）、`gap` 为 0 或 1；G5 `target="median>0 and geomean>0"`、`actual={median, geomean}`（剔除最强后的两项）、**`gap=null`**；`strip_best=null` 时 `met`、`actual` 也都为 `null`。`goals_all_met`＝全部 `met` 为 `true`（`null` 视为未达成）。
 
 ### 2.9 `RunMeta`（**只记录，不用于复用**）
 
@@ -255,7 +255,7 @@ direction: range_fade
 track: t1
 trials: {track: 37, direction: 112}          # 已完成的研究 run 数；见下
 goals:                                       # 规格 §5.3 的目标，原样给出，AI 不可改
-  g1_min_profitable_instruments: 11          # 21 个标的中至少盈利的个数
+  g1_min_profitable_instruments: 15          # 21 个标的中至少盈利的个数（正式 G1）
   g2_min_entries_per_instrument_year: 24
   g3_min_entries_per_ok_week: 5              # 另报 10、15 档
   g4_both_directions: true
@@ -270,8 +270,7 @@ top_runs:                                    # 本 Track 前 2–3：只含完�
 open_lessons:                                # 最高优先级的 open，至多 5 条
   - {id: L12, priority: high, observation: "…", suggestion: "…", source_run: r0007,
      source_strategy: {…}, source_metrics: {…}}     # source_metrics 即该 run 的 core_metrics
-crossover:                                   # --crossover-top N 时；run_id 只在 Track 内唯一，所以必须带完整 RunRef
-  - {ref: {direction: trend, track: t2, run_id: r0011}, strategy: {…}, core_metrics: {…}}
+crossover: []                                # R2 不做跨 Track 样本，固定为空列表
 ```
 
 **`core_metrics` 的精确形状**（每个 `top_runs`、`crossover` 条目一份；`source_metrics` 同形）
@@ -285,7 +284,7 @@ core_metrics:
                      stop_loss: {…}, stop_gap: {…}}}
   direction: {long_entries: 912, short_entries: 874, both: true}
   weeks: {ge5: {met: 201, of: 311}, ge10: {met: 90, of: 311}, ge15: {met: 31, of: 311}}   # 只统计 status=ok 的周
-  goals: [{id: G1, target: 11, actual: 9, met: false, gap: 2}, …]   # G1–G5 五项全给，字段同 Report.goals（§2.8 序列化细则），不含 description
+  goals: [{id: G1, target: 15, actual: 9, met: false, gap: 6}, …]   # G1–G5 五项全给，字段同 Report.goals（§2.8 序列化细则），不含 description
   worst_cells: [{instrument: AUD_USD, year: 2021, entries: 3}, …]   # 至多 5 个；按 entries 升序，并列按 (instrument, year)
   worst_weeks: [{week_start: "2022-03-14T00:00:00Z", entries: 1, shortfall: 4}, …]   # 至多 5 周；**只从 status=ok 的周取**（边缘周、行情不足周不是 G3 的缺口）；按 entries 升序，并列按 week_start
 ```
@@ -301,18 +300,14 @@ version: 1
 addresses_lessons: [L12]            # 必须是本 Track 当前仍为 open 的教训
 new_lessons:                        # 可选：AI 对已有 run 的新观察
   - {observation: "...", suggestion: "...", priority: high, source_run: r0007}
-new_features:                       # 可选
-  - {name: swing_breakout_dist_20, category: structure, timeframe: both, kind: value,
-     unit: atr, warmup_bars: 20, description: "...", python_code: "def compute(o,h,l,c,v): ..."}
 proposals:                          # 1–4 条
   - name: range_fade_t1_a
-    parent_run: r0007               # 可选，仅作血缘记录。字符串＝本 Track 的 run；其他 Track 的 run 写成 {direction: trend, track: t2, run_id: r0011}
+    parent_run: r0007               # 可选，仅作血缘记录。本 Track 已完成的 run
     strategy: { ... }               # 即 §2.3 的整份 Strategy，映射或 YAML 字符串都收，统一规范化后落盘
 ```
 - 文件里**不写 track**，由命令行参数决定，避免二者不一致。
-- **`run_id` 只在 Track 内唯一**，所以：`new_lessons.source_run` **只能是本 Track 的 run**（字符串）；`parent_run` 可以是本 Track 的 run（字符串），也可以是其他 Track 的 run（映射，带完整 `RunRef`）。两者都须是已完成、未冻结未退役的 run。`apply` 不需要核对它是否出现在某份 `export` 的 `crossover` 里（它拿不到那份 `export`）。
-- **`new_features` 里声明的每一个特征**都必须被至少一条 proposal 使用，否则**整份拒收**【定；v0.2.14 明确为逐个，不是"至少用到一个"】。
-- **`new_features` 的字段规则**【建议，v0.2.14，独立验证任务 3 后补；原先接口没有规定，AI 会自己编】：`name` 全串匹配 `^[a-z][a-z0-9_]{0,47}$` 且不与已注册特征重名；`category` 为非空字符串（词表不限）；`timeframe` ∈ `5|60|both`；`kind` ∈ `value|bool`；`unit` 必须取**已注册特征用过的 unit**（不允许自造），且 `kind=bool` 当且仅当 `unit=bool`；`warmup_bars` 为非负整数。违反任何一条 → `stage: new_features`（`code` 为 `null`，重名为 `DuplicateFeature`）。
+- **严禁在 `patch.yaml` 中嵌入任何 Python 代码（已定，2026-12-05）**：删除 `new_features` 与 `python_code` 字段，出现即整包拒收（`UnknownKey` / `PatchRejected`）。新指标由 R3 独立 AI 工作流生成 `alpha/<feature_name>.py` 并通过 `features.admit` 准入注册后，再由策略 YAML 引用。
+- **`run_id` 只在 Track 内唯一**：`new_lessons.source_run` 与 `parent_run` 引用本 Track 已完成的 run（R2 不做跨 Track `crossover`）。
 - 允许被 Markdown 围栏包裹（```` ```yaml ````），先剥离【定】。
 
 ---
@@ -320,9 +315,13 @@ proposals:                          # 1–4 条
 ## 3. 配置：`~/.vega/config.yml`
 
 ```yaml
-oci: { data_par_url: ... }      # 秘密，永不进仓库、永不打印
+oci:
+  data_par_url: ...             # 秘密，永不进仓库、永不打印（只读下载）
+  backup_par_url: ...           # 秘密，可写 PAR（2040 过期），供 D17 备份/恢复
 paths: { home: ~/.vega }
 duckdb: { threads: 12, memory_limit: 24GB }
+features: { keep_generations: 2 }   # 默认保留 2 个 generation，可配置为 1
+llm: { provider: gemini, api_key: ... }   # R4′ 单 Track loop 使用，秘密不进仓库/日志
 ```
 - 仓库里只有 `config/config_example.yml`；内置 / TA-Lib 特征索引与代码放仓库内，自定义特征代码（`alpha/*.py`、`features/custom_*.yaml`）、策略/运行产出与原始行情放在仓库外的 `VEGA_HOME` 下（供 OCI PAR 备份），可本地重算的特征 Parquet 缓存不上 OCI 也不进仓库（§0.1）。
 - **目录布局以代码为准**：每个路径在 `config.py` 里集中定义一次，文档不维护目录树或文件清单（规格 §2.1 只写存储约束）。本文件里用到的路径有：`runs/`（§4.10）、`lessons/`（§4.11）、`exports/` 与 `patches/<direction>/<track>/`（§4.12）、`holdout/`（§4.14）。
@@ -361,12 +360,12 @@ duckdb: { threads: 12, memory_limit: 24GB }
 ```
 Split = RESEARCH | HOLDOUT | PREP           RESEARCH_START = 2020-01-01T00:00:00Z，RESEARCH_END = 2026-01-01T00:00Z（不含；两个常量都只在 `store.py` 定义，其他模块不得再出现这两个字面量）
 read_bars(inst, tf, split=RESEARCH, *, _token=None)     -> Bars
-read_features(inst, tf, split=RESEARCH, *, _token=None) -> Features
+read_features(inst, tf, split=RESEARCH, *, columns=None, _token=None) -> Features
 list_instruments(split=RESEARCH) -> list[str]           # 以 data/5m/*.parquet 为准
 manifest(split=RESEARCH) -> {feature_set_id, data_id, state, source_data_id, data:{inst:{rows,first,last}}}   # 只读 `data/_ingest_manifest.json`，**不加载任何行情**；`data` 的 `rows/first/last` 只含研究区间
 coverage(window) -> Coverage
 ```
-- **实现**【建议】：研究读取经 `catalog.open_catalog(read_only=True)` 的视图，时间裁剪由 SQL 下推；这样多进程并发只读才真正走 `catalog.duckdb`，规格 §8-4 的并发测试才有意义。
+- **实现**【建议】：研究读取经 `catalog.open_catalog(read_only=True)` 的视图，时间裁剪由 SQL 下推。`columns` 不为 `None` 时只读取所需特征列及 `time`/必要报价列（视图路径与直读 parquet 路径均需支持）；`columns=None` 保持全列返回。
 - **`RESEARCH`**：只返回 `time < RESEARCH_END` 的行。`manifest`、`list_instruments`、`coverage` 同样只统计研究行，不泄露留出段的行数与首尾时间【评审 F02】。
 - **`HOLDOUT`**：必须带 `holdout.verify` 签发的 `_token`，否则 `HoldoutLocked`。token **绑定冻结清单里的窗口 `[start, end)` 与标的池，单次使用**；读取范围是 `[start − 1 天, end)`，左侧 1 天只为让 1h 滞后与特征预热有值。`runner` 随后把 bars 与 signals **裁到 `[start, end)` 再交给 `simulate`**，所以窗口外的报价不会用于成交或平仓（§4.9）【评审 F01】。
 - **`PREP`**：全期行，仅 `features.build_all` 与 `data.audit` 可用（AST 白名单，§5），读出的内容只落盘或只出诊断，**不返回给研究侧**。**哨兵令牌守卫（D-H3）**：`store` 内部持有一个私有哨兵令牌，只有 `features` 持有；外部调用 `store.read_*(split=PREP)` 一律抛 `PrepLocked`，`runner.run` 拒绝 PREP。全量构建不会把留出信息带进研究特征：特征都是因果的，研究期的取值不受之后行情影响（前缀不变性门禁保证）。
@@ -379,9 +378,9 @@ coverage(window) -> Coverage
 | :--- | :-: | :--- | :--- |
 | `registry` | ⬜ | `list_features() -> list[FeatureSpec]` | 分别读取仓库内内置特征索引与 `VEGA_HOME` 下自定义特征索引（`features/*.yaml`，自定义特征源码 `alpha/*.py` 存仓库外供 OCI 备份，见 §0.1）。`FeatureSpec{name, source(talib\|python\|builtin), timeframe(5\|60\|both), kind(value\|bool), unit, warmup_bars, enabled, description}`；重名即抛 `DuplicateFeature` |
 | `compute_table` | ⬜ | `(bars, registry, tf) -> Features` `[纯]` | 逐特征计算，透传报价列；只喂 `mid_*`、`volume` |
-| `build_all` | ⬜ | `(tfs=(5,60), instruments=None) -> BuildReport` | 全量重算、逐标的，读全期行情（`split=PREP`，持哨兵令牌）。**发布协议（D-H1，generation 指针）**：独占创建 `features.lock`（已存在 → `BuildBusy`）→ 新建 `data/features/generations/<id>/` 并在其中写完全部 5m/1h 结果与该 generation 的 `_manifest.json`（字段 `generation_id`、`source_data_id`、`feature_set_id`、`state`）→ **原子切换** `data/features/current.json` 指针 → 刷新 DuckDB 视图 → 清理更早的 generation。**只允许全量构建**：标的集合不等于数据中全部标的时抛 `PartialBuild`。**切换成功后**保留 `current` 与上一个 generation，更早的删除（视图刷新前上一个 generation 必须仍可读）。**切换失败**（例如写指针时 `OSError`）：`current.json` 仍指向旧 generation，读者继续读到旧内容，**不抛 `FeaturesBuilding`** |
+| `build_all` | ⬜ | `(tfs=(5,60), instruments=None) -> BuildReport` | 全量重算、逐标的，读全期行情（`split=PREP`，持哨兵令牌）。**发布协议（D-H1，generation 指针）**：独占创建 `features.lock`（已存在 → `BuildBusy`）→ 新建 `data/features/generations/<id>/` 并在其中写完全部 5m/1h 结果与该 generation 的 `_manifest.json`（字段 `generation_id`、`source_data_id`、`feature_set_id`、`state`）→ **原子切换** `data/features/current.json` 指针 → 刷新 DuckDB 视图 → 清理更早的 generation。**只允许全量构建**：标的集合不等于数据中全部标的时抛 `PartialBuild`。**切换成功后**保留份数由 `features.keep_generations` 控制（**已定默认 `2`**，含 `current` 与上一个 generation，可配为 `1`），更早的删除（视图刷新前上一个 generation 必须仍可读）。**切换失败**（例如写指针时 `OSError`）：`current.json` 仍指向旧 generation，读者继续读到旧内容，**不抛 `FeaturesBuilding`** |
 | `compute` | ⬜ | 自定义特征入口 `def compute(o,h,l,c,v) -> ndarray` | 签名固定【定】 |
-| `admit` | ⬜ | `(feature_src, spec) -> AdmitReport` | ①AST 扫描（只许 numpy/talib/math，禁文件/网络/系统/动态执行）；②**前缀不变性**：从研究集取 2 个不同标的、各 2000 根，对切点 {500, 1000, 1500, 1999} 各比较 `f_full[:k]` 与 `f(前 k 根)`，逐元素 `rtol=1e-9, atol=1e-12, equal_nan=True`；③子进程限时 5s（从调用 `compute` 起算，不含解释器启动与 import）、长度一致、非全 NaN、**非常数**（预热后 `nanstd>0`；`bool` 特征预热后须出现两种取值）、**`warmup_bars` 之后全部有限**（借自 Lyra F2）。任一不过即抛 `AdmitRejected`（写明哪一道、什么原因），**不写盘**。②是有限样本检验，不是证明（只在输入更长时才走非因果分支的特征可能漏过），这是门禁的已知局限【评审 F07】 |
+| `admit` | ⬜ | `(feature_src, spec) -> AdmitReport` | 独立 AI 工作流生成 `alpha/<name>.py` 与特征元数据后调用：①AST 扫描（只许 numpy/talib/math，**并禁 `numpy` 文件读写函数如 `save`/`load`/`savetxt`/`loadtxt`/`fromfile`/`tofile`/`memmap`**，禁文件/网络/系统/动态执行）；②**前缀不变性**：从研究集取 2 个不同标的、各 2000 根，对切点 {500, 1000, 1500, 1999} 各比较 `f_full[:k]` 与 `f(前 k 根)`，逐元素 `rtol=1e-9, atol=1e-12, equal_nan=True`；③子进程沙箱（干净 `env`、临时空工作目录、禁网、限时限内存）、长度一致、非全 NaN、**非常数**（预热后 `nanstd>0`；`bool` 特征预热后须出现两种取值）、**`warmup_bars` 之后全部有限**（借自 Lyra F2）。任一不过即抛 `AdmitRejected`（写明哪一道、什么原因），**不写盘**；通过后写入 `VEGA_HOME/alpha/` 与 `VEGA_HOME/features/custom_*.yaml` 并触发 `build_all`。②是有限样本检验，不是证明（只在输入更长时才走非因果分支的特征可能漏过），这是门禁的已知局限【评审 F07】 |
 
 - `feature_set_id` 的定义见 §2.9。**generation 发布后 `state` 恒为 `ready`**：不再有 `building` 中间态——未发布的 generation 对读者不可见。`FeaturesBuilding` 的语义因此调整为：**当前指针指向的 generation 缺失或不是 `ready`**（例如指针损坏、或指向已被清理的目录）时抛出，不再表示"正在构建"。`runner` 开跑前要求 `state` 为 `ready`，开跑后核对 `state` 与 `feature_set_id` 不变，否则 `FeaturesChanged`，该次不落盘；并核对特征的 `source_data_id` 与当前 `data_id` 一致，否则 `FeaturesStale`（D-H2），同样不落盘。【评审 F12】的"替换了一半、清单还是旧的"窗口在 generation 方案下不存在：指针只在全部写完后原子切换。
 - 内置时间特征 `utc_hour`、`utc_dow` **暂缓**（D11）。
@@ -439,7 +438,7 @@ coverage(window) -> Coverage
 
 | 目标 | 判定（规格 §5.3）| `gap` |
 | :-: | :--- | :--- |
-| G1 | `profitable_count ≥ 11`（按 21 个原始标的）| `max(0, 11 − 实际)` |
+| G1 | `profitable_count ≥ 15`（按 21 个原始标的；常量 `G1_MIN_PROFITABLE = 15`；门禁 A 的 A2 探针底线 `≥11` 另行判定）| `max(0, 15 − 实际)` |
 | G2 | 每个标的、`Coverage.years` 里每一年开仓 ≥24 笔（按 `entry_time`）；研究窗口固定 21×6＝126 格，`failed` 或无交易的格计 0 笔、不达标 | 不达标的（标的,年）格数 |
 | G3 | 全池每个 `ok` 周开仓 ≥5 笔（同时报 10、15 档）| 不达标周数；无 `ok` 周 → `met=null` |
 | G4 | 整个窗口多、空两边都有开仓 | 0/1 |
@@ -449,8 +448,8 @@ coverage(window) -> Coverage
 - 风险：`hard_stops = stop_loss + stop_gap`；再比 `max_adverse > 0.005` 的笔数（恰好 0.5% 不算）。每笔最多计一次。
 - 周：每个 `entry_time` 归入其 UTC 周；跨周但在窗口内平仓的交易计开仓周一次；零开仓周显示 0。
 - **排名不在 `evaluate` 里**：`evaluate` 只产出 `rank_key` 与 `pool.complete`。跨 run 的排序是纯函数 `rank_runs(runs) -> {ordered, excluded}`：输入每个 run 的 `RunRef`、`pool`、`risk`、`frozen`、`retired`；**排除** `pool.complete=false`、已冻结、已退役的 run（并给出原因）；其余按 `rank_key` 降序，仍并列按 `RunRef=(direction, track, run_id)` 字典序升序。排行榜（§4.13）与 `top_runs`（§2.11）都用它。`excluded` 保持**输入顺序**；每项 `reasons` 按 `incomplete, frozen, retired` 的固定顺序列出适用的全部原因。
-- `evaluate` 模块里有常量 `REPORT_VERSION`（字符串），改指标口径时手动 +1，写入 `RunMeta`。
-- 测试：设计稿的例子——3 周开仓 7/2/9 笔→第 2 周缺口 3；20 个标的中 10 个盈利、跨标的中位数仍为正（G1 判原始 21 个，G5 判剔除后，两处分别断言）；剔除最强标的后重算；零交易标的计 0 且不盈利；某标的 `failed`→`pool.complete=false` 且该 run 不进排名；因子为 0（空单价格翻倍）→ `geomean=−1`；因子为负 → `negative_factor` 并使池几何平均为 null；周基准用例——首尾边缘周各 10 根、中间三周 100/100/45 根 → 基准 100、阈值 60、45 的那周为 `thin_quotes`；无 `ok` 周 → G3 `met=null`；最强标的并列取代码字典序最小者。
+- `evaluate` 模块里有常量 `G1_MIN_PROFITABLE = 15` 与 `REPORT_VERSION = "2"`（字符串），改指标口径时手动 +1，写入 `RunMeta`。
+- 测试：设计稿的例子——3 周开仓 7/2/9 笔→第 2 周缺口 3；21 个标的中盈利 14 个→`met=false, gap=1`；盈利 15 个→`met=true, gap=0`；盈利 15 个且剔除最强后 20 个中盈利 14 个、中位数与几何平均为正（G1 判原始 21 个，G5 判剔除后，两处分别断言）；剔除最强标的后重算；零交易标的计 0 且不盈利；某标的 `failed`→`pool.complete=false` 且该 run 不进排名；因子为 0（空单价格翻倍）→ `geomean=−1`；因子为负 → `negative_factor` 并使池几何平均为 null；周基准用例——首尾边缘周各 10 根、中间三周 100/100/45 根 → 基准 100、阈值 60、45 的那周为 `thin_quotes`；无 `ok` 周 → G3 `met=null`；最强标的并列取代码字典序最小者。
 
 ### 4.9 `runner` ⬜（**编排，不做 I/O 写盘**）
 `run(strategy_text, *, split=RESEARCH, instruments=None, registry, _token=None) -> RunResult{strategy, results, report, meta}`
@@ -481,38 +480,38 @@ coverage(window) -> Coverage
 `load(d, t)`；`add(d, t, items) -> list[id]`（`source_run` 须是本 Track 已完成、**未冻结未退役**的 run，否则 `UnknownRun`）；`mark_used(d, t, ids, used_by)`（须为 `open`，否则 `LessonNotOpen`；未知 id → `UnknownLesson`）；`open_top(d, t, n=5)`（`high>medium>low`，同级按 id；**来源 run 已冻结或退役的教训不返回**，它们保持 `open`，只是不再被导出）。
 写入用临时文件 + `os.replace`（原子）；**读改写的互斥由 `patch.apply` 的 Track 锁保证**（§4.12），`lessons` 自己不另加锁。测试：`open→used` 且 `used_by` 记录；重复消化被拒；来源 run 冻结后教训不出现在 `open_top`。
 
-### 4.12 `patch`（R2；含 `new_features` 的部分属 R3）
-`export(direction, track, *, crossover_top=0, max_bytes=40_000) -> Path` ⬜
-`apply(patch_path, direction, track, *, barrier=None) -> ApplySummary` ⬜
+### 4.12 `patch`（R2；纯策略配置，严禁内嵌代码）
+`export(direction, track, *, max_bytes=40_000) -> Path` ⬜
+`apply(patch_path, direction, track) -> ApplySummary` ⬜
 
 **Track 锁**：`apply` 开始时独占创建 `patches/<direction>/<track>/.lock`；已存在 → `TrackBusy`（同一 Track 同时只允许一个 `apply`，否则教训的读改写会丢更新、同一条教训会被两个补丁各消化一次）。正常结束或抛错都释放；进程崩溃留下的锁由 `doctor` 报告，人确认后删除【评审 F14】。
 
-`apply` 的固定顺序【建议，借自 Lyra 0015/0018】：
+`apply` 的固定顺序（简化版，2026-12-05 定案）：
 0. 读文本，剥离 Markdown 围栏。
 1. **先归档原文**（剥离前的原文，含围栏）到 `patches/<direction>/<track>/p<NNNN>.yaml`（`NNNN` 用独占创建抢占），**哪怕随后被拒**；写 `p<NNNN>.result.yaml`，`status: received`。
-2. **整包校验，不写任何 run/特征/教训**：schema → `addresses_lessons` 都存在且为 `open` → `new_lessons.source_run` 存在且未冻结未退役 → `proposals` 1–4 条且名字不重复 → 每条的 `parent_run`（若有）是已完成、未冻结未退役的 run（本 Track 的字符串，或其他 Track 的完整 `RunRef`）→ 每条 `parse`（对"现有特征＋本补丁声明的新特征"）→ `new_features` 声明的**每一个**都必被至少一条 proposal 使用，且字段合规（§2.12）、不得与现有特征重名。任一失败 → `status: rejected` 与原因，抛 `PatchRejected`（**携带 `patch_id` 与 `reasons`**【v0.2.15：CLI 要据此显示原文归档在哪】），**不产生任何 run**。
-   **两层断言**：调用方层——整包校验失败一律收到 `PatchRejected`（含第 3 步 `admit` 不过）；归档层——`PatchRejected.reasons` 与 `p<NNNN>.result.yaml` 记录的是同一结构 `[{stage, code, path, message}]`。`stage` 取固定词表（按校验顺序）：`yaml`（加载层：不是 YAML、重复键、锚点、`NaN/Inf`、嵌套过深、文件过大；`code=YamlRejected`）、`schema`（补丁形状：空文件、顶层非映射、`version` 不对、含 `track` 字段、未知键）、`lessons`（`UnknownLesson`、`LessonNotOpen`）、`new_lessons`（`UnknownRun`）、`proposals`（条数、重名）、`parent_run`（`UnknownRun`）、`strategy`（`parse` 失败，`code` 取 strategy 错误码）、`new_features`（未被使用、与现有特征重名〔`DuplicateFeature`〕）、`admit`（`AdmitRejected`）。`code` 取 §7 的错误码；**尚无对应错误码者为 `null`，此时只断言 `stage`**。**整包校验收集全部原因**（不在第一个失败处停止），按校验顺序列出；`yaml`、`schema` 层出错时后续阶段无从进行，在该层终止。
-   **`path` 约定**【v0.2.14，独立验证任务 3 后补】：`path` 是**补丁文档**内的 YAML 路径。`schema`：指向出错的键，整体性错误（空文件、顶层非映射）为 `""`；`yaml`：按 §2.3 的约定（相对整份补丁文件）；`lessons`：`addresses_lessons[i]`；`new_lessons`：`new_lessons[i].source_run`；`proposals`：条数不对为 `proposals`，重名指向第二处 `proposals[i].name`；`parent_run`：`proposals[i].parent_run`；`strategy`：`proposals[i].strategy` 加上 `parse` 给出的路径（`parse` 的路径为空则无后缀；`strategy` 写成字符串时，`parse` 的路径是字符串内那份文档的路径，同样加此前缀）；`new_features`：`new_features[j]`（重名与字段违规指向出错的键，如 `new_features[j].name`）；`admit`：`new_features[j]`。
-3. 含 `new_features` 时：`status: applying`；逐个 `features.admit`，全通过才写 `alpha/`、更新 `features/*.yaml`、调用 `features.build_all`（它自己独占 `features.lock`，手工与 `loop` 走同一条路径）。**构建失败 → 删除刚写的 `alpha/` 文件与索引条目，旧特征保持不变，抛 `BuildFailed`**（硬错误，停 `loop`；`admit` 不过则是 `PatchRejected`，AI 可修正）。`barrier` 由 `loop` 传入，作用是先暂停其他 Track，免得它们的在途 run 因 `FeaturesChanged` 作废；手工路径不传也正确，只是别的终端里在途的 run 可能失败重跑【评审 F15】。
-4. 逐条 proposal：`runner.run` → `runs.write_run(parent_run, patch_id)`；单条运行失败不影响其他条。
-5. `lessons.add(new_lessons)`；若至少一条 proposal 成功，`lessons.mark_used(addresses_lessons, used_by=本补丁的 run_id 们)`；全部失败则不翻转。
-6. 写 `p<NNNN>.result.yaml` 终态：`applied`（全部成功）｜`partial`｜`failed`（没有任何成功的 run）｜`rejected`。进程崩溃会留下停在 `applying` 的补丁：`doctor` 报告，由人决定是否重新 `apply`（重跑会分配新 run_id，已写出的 run 保留）。
+2. **整包校验，不写任何 run/特征/教训**：schema（若出现 `new_features`/`python_code` 等代码字段直接拒收）→ `addresses_lessons` 都存在且为 `open` → `new_lessons.source_run` 存在且未冻结未退役 → `proposals` 1–4 条且名字不重复 → 每条的 `parent_run`（若有）是本 Track 已完成、未冻结未退役的 run → 每条 `parse`。任一失败 → `status: rejected` 与原因，抛 `PatchRejected`（**携带 `patch_id` 与 `reasons`**【v0.2.15：CLI 要据此显示原文归档在哪】），**不产生任何 run**。
+   **两层断言**：调用方层——整包校验失败一律收到 `PatchRejected`；归档层——`PatchRejected.reasons` 与 `p<NNNN>.result.yaml` 记录的是同一结构 `[{stage, code, path, message}]`。`stage` 取固定词表（按校验顺序）：`yaml`（加载层：不是 YAML、重复键、锚点、`NaN/Inf`、嵌套过深、文件过大；`code=YamlRejected`）、`schema`（补丁形状：空文件、顶层非映射、`version` 不对、含 `track` 字段、含 `new_features`/`python_code`、未知键）、`lessons`（`UnknownLesson`、`LessonNotOpen`）、`new_lessons`（`UnknownRun`）、`proposals`（条数、重名）、`parent_run`（`UnknownRun`）、`strategy`（`parse` 失败，`code` 取 strategy 错误码）。`code` 取 §7 的错误码；**尚无对应错误码者为 `null`，此时只断言 `stage`**。**整包校验收集全部原因**（不在第一个失败处停止），按校验顺序列出；`yaml`、`schema` 层出错时后续阶段无从进行，在该层终止。
+   **`path` 约定**【v0.2.14，独立验证任务 3 后补】：`path` 是**补丁文档**内的 YAML 路径。`schema`：指向出错的键，整体性错误（空文件、顶层非映射）为 `""`；`yaml`：按 §2.3 的约定（相对整份补丁文件）；`lessons`：`addresses_lessons[i]`；`new_lessons`：`new_lessons[i].source_run`；`proposals`：条数不对为 `proposals`，重名指向第二处 `proposals[i].name`；`parent_run`：`proposals[i].parent_run`；`strategy`：`proposals[i].strategy` 加上 `parse` 给出的路径（`parse` 的路径为空则无后缀；`strategy` 写成字符串时，`parse` 的路径是字符串内那份文档的路径，同样加此前缀）。
+3. 逐条 proposal：`runner.run` → `runs.write_run(parent_run, patch_id)`；单条运行失败不影响其他条。
+4. `lessons.add(new_lessons)`；若至少一条 proposal 成功，`lessons.mark_used(addresses_lessons, used_by=本补丁的 run_id 们)`；全部失败则不翻转。
+5. 写 `p<NNNN>.result.yaml` 终态：`applied`（至少一条成功）｜`failed`（没有任何成功的 run）｜`rejected`。**不做 `applying` / `partial` 中间状态与 `doctor` 对它们的恢复项**。
 
 `ApplySummary{patch_id, status, per_proposal:[{name, run_id, status, error, goals_met, pool_geomean, profitable_count}], lessons:{used:[…], added:[…]}, reasons}`：`per_proposal[].status` 为 `ok` 或 `failed`（失败时 `run_id`、`goals_met`、`pool_geomean`、`profitable_count` 为 `null`，`error` 写原因）；`lessons.used` 是本次被翻转为 `used` 的教训 id，`lessons.added` 是新增教训的 id；`reasons` 是 `PatchRejected` 的原因列表（仅 `rejected` 时非空，结构见上）。
-测试：冷启动 `export`（空 `runs/`）；`export` 在预算内且含最小合法 patch 骨架；非法一条 → 整包拒收且 `runs/` 无变化但 `patches/` 有原文归档；含新特征无使用 → 拒收；`parent_run` 指向已冻结的 run → 拒收；同一 Track 两个 `apply` 同时开始 → 一个 `TrackBusy`；构建失败后 `alpha/` 与索引回到补丁之前；`open→used` 在 `apply` 后翻转。
+测试：冷启动 `export`（空 `runs/`）；`export` 在预算内且含最小合法 patch 骨架；非法一条（含试图在 `patch.yaml` 嵌 `new_features`/`python_code`）→ 整包拒收且 `runs/` 无变化但 `patches/` 有原文归档；`parent_run` 指向已冻结的 run → 拒收；同一 Track 两个 `apply` 同时开始 → 一个 `TrackBusy`；`open→used` 在 `apply` 后翻转。
 
-### 4.13 `loop` ⬜（R4）
+### 4.13 `loop` ⬜（R4′：单 Track 顺序循环）
 ```
 class LLMClient(Protocol):  complete(prompt: str) -> LLMReply{text: str, cost: float}
-loop.run(tracks, iters, max_cost, llm: LLMClient, *, barrier) -> LoopSummary
+loop.run(direction, track, iters, max_cost, llm: LLMClient) -> LoopSummary
 ```
-- 每个 Track 一个 worker：`export` → `llm.complete(export 文本)` → `apply`。**发给模型的就是 `export` 文件本身**：固定指令（`prompts/patch_instructions.md`，只讲格式与规则、不含数据）已由 `export` 嵌入 `instructions` 字段，`loop` 不再另行拼接，所以 Web 手工路径与自动循环收到完全相同的输入【独立评审 prompt_3 后补】。
-- `PatchRejected` 时把拒收原因附在下一次提示里重试，≤2 次（工程手册 §9）。**`max_cost` 是软上限**：每次调用前在同一把锁内检查"累计费用 + 本次最大可能费用 ≤ `max_cost`"并预扣，超出 → `CostCapReached` 并停止；实际超支上界＝并发 worker 数 × 单次调用的费用误差。单次最大费用 `max_call_cost` 须在配置里给出【评审 F23】。
-- 含 `new_features` 的轮次：worker 申请全局 `barrier`，等在途回测结束、其他 Track 暂停，再 `apply`，完成后释放。
-- 排行榜：用 `:memory:` DuckDB 扫 `runs/`，只含完整（`pool.complete`）、未冻结、未退役的 run，按 `rank_runs`（§4.8）排序。
-- 测试：注入假 `LLMClient`（脚本化返回合法/非法/含新特征的补丁）；超成本即停；**假模型试图要求读留出数据，被拦截**。**真实 LLM 适配器是单独的薄模块，不在 R0。**
+- **单 Track 顺序执行**（无并发 worker、无全局 `barrier`、无成本预扣锁）：`export` → `llm.complete(export 文本)` → `apply`。**发给模型的就是 `export` 文件本身**：固定指令（`prompts/patch_instructions.md`，只讲格式与规则、不含数据）已由 `export` 嵌入 `instructions` 字段，`loop` 不再另行拼接，所以 Web 手工路径与自动循环收到完全相同的输入【独立评审 prompt_3 后补】。
+- `PatchRejected` 时把拒收原因附在下一次提示里重试，≤2 次（工程手册 §9）。**`max_cost` 用进程内累计计数控制**（软上限），超出 → `CostCapReached` 并停止。
+- `llm` 先接 **Google AI API Key（Gemini）** 适配器（保留 `LLMClient` 协议以便后续扩展其他提供商）。
+- 排行榜：用 `:memory:` DuckDB 扫 `runs/`，只含完整（`pool.complete`）、未冻结、未退役的 run，按 `rank_runs`（§4.8）排序（只读命令）。
+- 测试：注入假 `LLMClient`（脚本化返回合法/非法补丁）；超成本即停；**假模型试图要求读留出数据，被拦截**。**真实 LLM 适配器是单独的薄模块，不在 R0–R2。**
 
-### 4.14 `holdout` ⬜（R5；**人工触发，`loop` 不可达**）
+### 4.14 `holdout` ⬜（**R5 推迟**；当前仅保留研究读取隔离）
+> **状态（2026-12-05）**：R5 留出验证从当前路线图推迟，另行安排。现阶段仅保留 R0 已落地的隔离防线：`store` 研究读取永远 `< 2026-01-01`、`HOLDOUT` 无令牌即抛 `HoldoutLocked`、`runs.write_run` 拒收非研究结果。以下设计留作未来 R5 参考：
 **状态机**：`frozen → opened → sealed`｜`aborted`。**一个留出窗口只供一个冻结批次使用一次**（规格 §5.3：已测候选永久退出迭代，后续新增候选须用新的留出窗口）。现在只有一个窗口（2026-01-01 至数据末尾，D5）：验证过一批之后，要等新数据到来才有下一个窗口。
 
 - `freeze(candidates: list[RunRef], note, *, confirmed_structure) -> manifest_id`
@@ -532,8 +531,8 @@ loop.run(tracks, iters, max_cost, llm: LLMClient, *, barrier) -> LoopSummary
 - 测试：规格 §8-6 全部四种拦截；同一窗口第二次 `freeze` → `WindowConsumed`；两个进程同时 `verify` → 一个成功、一个 `AlreadyOpened`；冻结后改动数据或特征 → `FrozenMismatch` 且窗口未消耗；第 2 步之后抛异常 → `aborted` 且窗口已消耗；窗口外的报价与信号不产生成交；`FROZEN` 的 run 不出现在 `export`、`crossover`、教训来源与 `parent_run`。
 
 ### 4.15 CLI（薄壳，只做参数→接口调用，不放业务逻辑）
-`vega init|doctor` · `vega data pull|ingest|audit|oanda` · `vega features build|add|disable` · `vega run <strategy.yaml> [--save <direction>/<track>]` · `vega patch export|apply` · `vega loop` · `vega holdout freeze|verify`（人工专用）。
-`doctor` 检查：Python 3.12、TA-Lib、DuckDB 时区、OCI PAR 与 LLM API Key 是否已配置（只报告有无，不打印值）、**每层特征的标的是否齐全**（借自 Lyra #137）、`audit` 的数据体检、未完成的 run 目录、停在 `applying` 的补丁、残留的锁文件、`aborted` 的留出批次。
+R1 最小 CLI：`vega init|doctor` · `vega data pull|ingest|audit` · `vega features build` · `vega run <strategy.yaml> [--save <direction>/<track>]`。后续阶段扩展：`vega features add|disable` · `vega backup|restore`（R3 前置）· `vega patch export|apply`（R2）· `vega loop`（R4′）· `vega holdout freeze|verify`（R5 推迟）。
+`doctor` 检查：Python 3.12、TA-Lib、DuckDB 时区、OCI 数据 PAR 与备份 PAR 存在性及有效期（2040 过期，只报告有无不打印值）、LLM API Key（R4′）、**每层特征的标的是否齐全**（借自 Lyra #137）、`audit` 的数据体检、未完成的 run 目录、残留的锁文件、`aborted` 的留出批次（不再检查停在 `applying` 的补丁）。
 
 ---
 
@@ -563,11 +562,11 @@ L5  cli
 | 切片 | 要实现的接口 | 验收 |
 | :--- | :--- | :--- |
 | **R0 走通骨架** | `data`（1 标的 ingest）、`store`（研究读）、`features.compute_table/build_all`（2 个内置特征）、`schema.parse`、`compiler.compile`（无 `tf:60`）、`engine`、`evaluate`（单标的）、`runner.run`、`runs.write_run` | EUR_USD 一个月 × 1 条手写策略，成交与手算逐笔一致；两个内置特征的前缀不变性测试通过；跳空、结构退出、冲突入场、退出当根重入等边界由 §4.7 的合成 fixture 覆盖 |
-| **R1 全量与评估** | 21 标的全量 `ingest`、`audit`、`pull`；`tf:60` 跨周期；`store.coverage`；`evaluate` 的全部目标、周分布、剔除最强标的 | 规格 §8 的 1、3、7；报告可复现 |
-| **R2 单 Track 闭环** | `runs`、`lessons`、`patch.export/apply`（现有特征；AI 由人手动贴补丁）| 规格 §8 的 4（冷启动）、5 |
-| **R3 按需特征** | `features.admit`、`build_all` 含新特征、`patch` 的 `new_features` | 规格 §8 的 2 |
-| **R4 并发与 loop** | `loop`、`llm`、全局屏障、排行榜 | 规格 §8 的 4（并发）；成本可控 |
-| **R5 留出验证** | `holdout.freeze/verify`、`store` 的 HOLDOUT | 规格 §8 的 6 |
+| **R1 全量与评估** | **R1-0** G1=15 与文档同步；**R1-1** 21 标的 `ingest`/`audit`/`pull`；**R1-2** `tf:60` 与 `store.coverage`；**R1-3** `evaluate` 全目标与 D4 分桶检查；**R1-4** 内置基础指标库（`EMA/SMA/RSI/ATR/ADX × [6,12,24,60,120]`，25 列）；**R1-5** `store.read_features(..., columns=None)`；**R1-6** 最小 CLI；**R1-7** 1 品种 × 1 月 × 3 策略真实 Bid/Ask 逐笔手算对拍 + 21 标的性能基线（**先于门禁 A**） | 规格 §8 的 1、3、7；报告可复现；`PROGRESS.md` 更新。完成后过**门禁 A**（`probe/a2`：≥11/21 盈利且全池几何平均 > 0） |
+| **R2 单 Track 手动闭环** | `runs`、`lessons`、`patch.export`（无 `crossover`）、`patch.apply`（简化三态 `applied\|rejected\|failed`，严禁代码字段）；定稿 `prompts/patch_instructions.md` | 规格 §8 的 4（冷启动）、5；完成后过**门禁 B** |
+| **R3 按需特征（前置门禁 C）** | **前置门禁 C** OCI 最小备份/恢复（D17）；独立 AI 工作流生成 `.py` + `features.admit` 沙箱与 AST（含禁 numpy 文件读写）+ `build_all`（`keep_generations=2`） | 临时目录删除恢复一致性演练；规格 §8 的 2 |
+| **R4′ 单 Track 自动 loop** | **前置 P2 探针**；`LLMClient`（先接 Gemini）；单 Track 顺序 `loop.run`；只读排行榜 | P2 通过且带教训优于不带；成本可控 |
+| **R5 留出验证（推迟）** | `holdout.freeze/verify`、`store` 的 HOLDOUT（暂缓，仅保留研究读取隔离）| 规格 §8 的 6 |
 
 R0 的链路：`data.ingest(EUR_USD) → features.build_all(2 个特征) → runner.run(1 个标的, 1 条手写策略)`，内部走 `store → parse → compile → simulate → evaluate`。
 
@@ -616,13 +615,15 @@ R0 的链路：`data.ingest(EUR_USD) → features.build_all(2 个特征) → run
 | ~~D13~~ | "行情不足"的周怎么定 | **已定（2026-12-04）**：先按默认建议——基准＝非边缘周池内 5m bar 总数的中位数（零报价周计入），严格低于 60% → `thin_quotes`（R1/R2 结合真实数据再复核）| — |
 | ~~D14~~ | 设计稿的"行情依赖检查"需要预先定义的市场状态，规格里没有 | **已定（2026-12-04）**：先按默认建议不做；有了状态定义再加 | — |
 | ~~D15~~ | 规格 §7 的 `vega run --split`（"研究集内的分段"）没定义取值，且与 `Split`（research/holdout）重名 | **已定（2026-11-30）**：删除这个功能，规格 §7 已改；`vega run` 始终跑完整研究窗口。`Window` 只在内部使用，起止由 research/holdout 决定。若将来要加子窗口：不得保存到 `runs/`，不得用于冻结 | — |
-| D17 | 规格 §1.1 的 OCI 备份范围与实施时机 | **部分已定（2026-12-04）**：代码与内置（TA-Lib）特征留 GitHub `vega` 仓库；原始行情、自定义特征代码（`alpha/*.py`、`custom_*.yaml`）与策略/运行产出通过 OCI PAR URL 备份；可本地重算的特征缓存不上 OCI 也不进 GitHub。具体备份命令与实施时机待后续系统设计（system design）阶段确定 | 系统设计 / R5 后 |
+| ~~D17~~ | 规格 §1.1 的 OCI 备份范围与实施时机 | **已定（2026-12-05，R3 前置门禁 C）**：备份范围 `alpha/`、`features/custom_*.yaml`、`runs/`、`lessons/`、`patches/`、未来 `holdout/`（`exports/` 可选；特征缓存与 `config.yml` 不备份）。OCI 桶无对象版本控制、可写 PAR 2040 年过期：采用只增不覆盖（对象名带时间戳 + `sha256` 清单）；`doctor` 检查 PAR 存在性与有效期。恢复顺序：`alpha/` 与自定义索引 → `runs/`、`lessons/`、`patches/` → 最后 `build_all` | — |
 | ~~D18~~ | **信号无状态，出场条件不能引用本笔交易的入场价或入场时的边界**（§2.4）。例：突破入场后，`close < range_low_24` 比较的是此刻滚动窗口的下沿，不是入场时的突破位 | **已定（2026-12-04）**：首版（R0–R1）接受该限制，保持 `compile` 无状态与极简引擎（可用事件锚定特征近似）；若 R2 实际策略频繁需要"相对入场价/入场边界"退出，再专门升级引擎 | — |
 | ~~D16~~ | 规格 §2.1 的目录树过时（缺 `patches/`、`holdout/`，`src/` 清单与实际不一致）| **已定（2026-11-30）**：删除目录树与 `src/` 清单，换成五条存储约束（规格 §2.1 已改）；布局以 `config.py` 的路径定义为准 | — |
 
 ---
 
 ## 10. 变更记录（新的在上）
+
+**v0.2.18（2026-12-05，按 `VEGA_ROADMAP_SUPPLEMENT.md` R1-0 同步）**：§2.8/§2.11/§4.8 将正式 G1 门槛从 11 改为 15（常量 `G1_MIN_PROFITABLE = 15`，`REPORT_VERSION` 升为 `"2"`；门禁 A 的 A2 探针底线保留 `≥11/21`）；§2.12/§4.12 严禁 `patch.yaml` 内嵌 Python 代码，简化 `patch` 状态为 `applied|rejected|failed` 且 R2 不做 `crossover`；§4.4 `store.read_features` 增加 `columns` 列投影参数；§4.5 明确独立 `.py` 生成工作流、AST 禁 `numpy` 文件读写、子进程沙箱与 `keep_generations=2`；§4.13 `loop` 改为 R4′ 单 Track 顺序执行（先接 Gemini）；§4.14 `holdout` 标为推迟；§4.15/§6/§9(D17) 同步 R1–R4′ 切片与 OCI 只增不覆盖最小备份/恢复设计。
 
 **v0.2.17（R0-H 加固切片，Stage 0）**：§2.1 时间列精度改为 `datetime64[us, UTC]`（D-H4）；§2.9 `data_id` 改为内容摘要并新增 `meta.vega.data_id_version`、`meta.env`（关键依赖版本）与 `meta.vega.git_dirty`；§4.2 `clean_1m` 新增 `bad_ohlc` 规则（D-H5）与 `is_complete`/`volume` 严格校验，`ingest` 原子写 `data/_ingest_manifest.json`（D-H2）；§4.3 `refresh_views` 显式接收 `research_end`（不再在 `catalog` 里硬编码研究边界）；§4.4 `store.manifest` 改读 `_ingest_manifest.json` 并明确 PREP 哨兵令牌守卫与 `PrepLocked`（D-H3）；§4.5 `build_all` 改为 generation 指针发布协议（D-H1）、manifest 字段为 `generation_id`/`source_data_id`/`feature_set_id`/`state`，并调整 `FeaturesBuilding` 语义；§5 AST 白名单补充拦截字符串常量 `"prep"`/`"PREP"`；§7 错误表补充 `FeaturesStale`、`PartialBuild`、`PrepLocked`。
 

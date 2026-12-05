@@ -9,7 +9,8 @@ from typing import Any, Literal, Mapping, Sequence
 import numpy as np
 import pandas as pd
 
-REPORT_VERSION = "1"
+REPORT_VERSION = "2"
+G1_MIN_PROFITABLE = 15
 EXIT_REASONS = ("structure_exit", "stop_loss", "stop_gap")
 
 
@@ -338,10 +339,10 @@ def evaluate(
     g1 = {
         "id": "G1",
         "description": "Profitable instruments",
-        "target": 11,
+        "target": G1_MIN_PROFITABLE,
         "actual": profitable_count,
-        "met": profitable_count >= 11,
-        "gap": max(0, 11 - profitable_count),
+        "met": profitable_count >= G1_MIN_PROFITABLE,
+        "gap": max(0, G1_MIN_PROFITABLE - profitable_count),
     }
     if not years:
         g2 = {

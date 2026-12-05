@@ -16,7 +16,7 @@
 
 系统采用 **“只读 DuckDB 视图目录 + 不可变文件落盘 + `:memory:` DuckDB 即席分析”** 的极简架构：
 
-* **`catalog.duckdb` 寻优期只读**：仅在前置数据准备或特征重建时写入视图定义（特征重建期间所有 Track 的 AI 迭代暂停，重建完成后恢复，见 §6.2 步骤 3）；进入策略回测与寻优阶段后，所有进程一律以 `read_only=True` 打开 `catalog.duckdb`，支持多终端/多 Track 真并发且零锁冲突。
+* **`catalog.duckdb` 寻优期只读**：仅在前置数据准备或特征重建时写入视图定义；进入策略回测与寻优阶段后以 `read_only=True` 打开 `catalog.duckdb` 读取研究视图（当前路线图采用单 Track 顺序迭代）。
 * **不可变结果落盘**：每次回测只往自身独立路径 `runs/<direction>/<track>/<run_id>/`（`run_id` 为 Track 内递增编号，如 `r0001`）写入 `strategy.yaml`、`metrics.json`、`trades.parquet`（默认不保存逐 bar 的 `signals.parquet` 以控制磁盘体积）。
 * **即席跨策略查询**：导出上下文或生成排行榜时，使用内存态 `:memory:` DuckDB 通过 `read_json_auto` 与 `read_parquet` 扫盘聚合。
 
@@ -24,7 +24,7 @@
 
 不规定具体目录树，布局以代码里的路径定义为准（每个路径在 `config.py` 中集中定义一次）。必须满足：
 
-* **仓库与数据分开**：代码仓库只放代码、特征索引（`features/*.yaml`）、自定义特征（`alpha/*.py`，一等公民代码，支持 `pytest`）、示例配置和测试，可完整同步/备份至 OCI。行情、运行产物、教训、导出等都放在仓库之外的本地工作目录（默认 `~/.vega/`，可用 `VEGA_HOME` 覆盖）。
+* **仓库与数据分开**：代码仓库只放代码、内置特征索引（`features/builtin_talib.yaml`）、示例配置和测试。行情、自定义特征索引（`features/custom_*.yaml`）与自定义特征代码（`alpha/*.py`）、运行产物、教训、导出等都放在仓库之外的本地工作目录（默认 `~/.vega/`，可用 `VEGA_HOME` 覆盖），其中数据、自定义特征代码与策略/运行产物通过 OCI PAR URL 备份；可本地重算的特征 Parquet 缓存既不上 Git 也不上 OCI（见 `interfaces.md` §0.1 与 D17）。
 * **行情**：按标的、按周期存 Parquet（`1m`、`5m`、`1h` 与特征宽表）；特征宽表透传 `mid_*`、`bid_*`、`ask_*` 报价列。
 * **回测结果**：写入各自独立、写后不可改的目录 `runs/<direction>/<track>/<run_id>/`，含 `strategy.yaml`、`metrics.json`、`trades.parquet`。
 * **教训**按 Track 独立存放；导出的上下文、补丁归档、留出验证的封存报告各有自己的位置，其中**封存报告不得放在 AI 能扫描到的位置**。
@@ -45,10 +45,10 @@
 ## 4. 特征库架构与自定义特征需求
 
 ### 4.1 索引与逻辑分离设计
-* **YAML 只做索引清单，Python 代码放独立 `.py` 文件**：方便 IDE 检查、直接编写 `pytest` 单元测试以及统一备份至 OCI。
+* **YAML 只做索引清单，Python 代码放独立 `.py` 文件**：内置特征索引放仓库 `features/builtin_talib.yaml`；自定义特征索引（`features/custom_*.yaml`）与 Python 代码（`alpha/*.py`）统一放在 `VEGA_HOME` 下，方便独立测试与备份至 OCI。
 * **按类型拆分索引 YAML（`features/*.yaml`）**：
-  * `features/builtin_talib.yaml`：默认基础库（`source: talib`），锁定固定窗口网格（如 `[6, 12, 24, 60, 120]`），保持稳定只读。
-  * `features/custom_<category>.yaml`：自定义特征索引（`source: python`），明确标出对应的 Python 模块与函数入口：
+  * `features/builtin_talib.yaml`：默认基础库（`source: talib`），固定为 `EMA / SMA / RSI / ATR / ADX` × 窗口网格 `[6, 12, 24, 60, 120]`（共 25 列），保持稳定只读。
+  * `features/custom_<category>.yaml`（位于 `VEGA_HOME/features/`）：自定义特征索引（`source: python`），明确标出对应的 Python 模块与函数入口：
 
 ```yaml
 category: structure
@@ -69,9 +69,9 @@ features:
 
 ### 4.3 自定义特征准入三道门禁（`vega features add`）
 当人工或 AI 提出新特征时，必须依次通过以下校验，否则直接拒绝写入：
-1. **AST 静态安全扫描**：校验函数签名为 `def compute(o, h, l, c, v)`，仅允许导入 `numpy`、`talib`、`math`，禁止文件、网络、系统调用与动态执行。
+1. **AST 静态安全扫描**：校验函数签名为 `def compute(o, h, l, c, v)`，仅允许导入 `numpy`、`talib`、`math`，禁止文件、网络、系统调用、动态执行及 `numpy` 文件读写函数（`save`/`load`/`savetxt`/`loadtxt`/`fromfile`/`tofile`/`memmap`）。
 2. **防未来函数截断测试（Prefix Invariance Test）**：抽取真实 2,000 根 K 线，对比全量输出 `f_full[:1500]` 与截断前 1,500 根计算输出 `f_trunc[:1500]`，强制要求逐元素完全相等（`np.allclose(..., equal_nan=True)`）。
-3. **有效性与性能门禁**：独立子进程限时（如 5 秒）完成；输出长度匹配，非全 `NaN`、非零方差常数；通过后落盘 `alpha/<name>.py`、追加索引至 `features/custom_<category>.yaml`，并自动触发 `vega features build`。
+3. **有效性与性能门禁**：独立子进程沙箱（干净 `env`、临时空工作目录、禁网、限时限内存）完成；输出长度匹配，非全 `NaN`、非零方差常数、预热后有限；通过后落盘 `VEGA_HOME/alpha/<name>.py`、追加索引至 `VEGA_HOME/features/custom_<category>.yaml`，并自动触发 `vega features build`。
 
 ---
 
@@ -107,7 +107,7 @@ features:
 ### 5.3 研究集与 2026 年留出验证
 
 * **研究集**为 2020 至 2025 年，六个自然年均按完整可评估处理。候选生成、回测、特征评估与教训更新都在研究集进行。符合策略和执行规范的候选均可回测，评分低或有未达目标项的候选也可继续派生。含 2026 年结果的旧版汇总不得作为 Vega 候选选拔依据。
-* **研究评估目标**包括 21 个标的中至少 11 个盈利。盈利标的按已平仓交易的几何平均净收益大于零计算。开仓统计取已平仓交易的实际开仓时间。每个标的在每个完整自然年至少开仓 24 笔。全池每个可评估的完整周至少开仓 5 笔。多空方向覆盖按整个研究窗口汇总，两边均有开仓即可。剔除最强标的后，其余标的的收益中位数和几何平均须为正。报告可用同一份成交结果展示每周 5、10、15 笔的覆盖。
+* **研究评估目标**包括 21 个标的中至少 15 个盈利（正式 G1 门槛，用于研究达标与放行留出验证；前置 A2 探针“有信号”门禁 A 底线为 `≥ 11/21` 且全池几何平均净收益 `> 0`）。盈利标的按已平仓交易的几何平均净收益大于零计算。开仓统计取已平仓交易的实际开仓时间。每个标的在每个完整自然年至少开仓 24 笔。全池每个可评估的完整周至少开仓 5 笔。多空方向覆盖按整个研究窗口汇总，两边均有开仓即可。剔除最强标的后，其余标的的收益中位数和几何平均须为正。报告可用同一份成交结果展示每周 5、10、15 笔的覆盖。
 * **收益汇总与排序**：单标的对每笔净收益率计算中位数和几何平均收益。几何平均收益取 `1 + 净收益率` 的几何平均再减 `1`。跨标的对单标的中位数再取中位数，对单标的几何平均收益按相同公式再汇总，各标的等权。最强标的按单标的几何平均收益最高取值，并列时取单标的中位数较高者，剔除后在同一批剩余标的上重算两项收益。全池候选排名先看完整标的池的几何平均收益，再看中位数，最后比较风险。
 * **留出集**取 2026 年行情。首次打开前，根据数据覆盖锁定 UTC 起止时间、目标标的、数据快照与报告口径，并记录已知的旧版历史使用。它是 Vega 本轮留出集，旧版已经研究过的部分应在验证报告中标明。
 * **2026 年复验资格**。候选达到全部已定研究评估目标后进入留出验证。先冻结候选清单、策略和特征版本、撮合成本及报告口径，再启动独立验证。
@@ -117,22 +117,21 @@ features:
 
 ## 6. 核心闭环：策略主循环 + 按需特征支线
 
-系统的主循环是提出策略、回测、读结果、修改后再回测。从一个方向和已有特征即可开始，遇到现有特征表达不了的交易想法再补特征。多 Track 用于并行探索。
+系统的主循环是提出策略、回测、读结果、修改后再回测。从一个方向和已有特征即可开始，遇到现有特征表达不了的交易想法再通过独立特征工作流补特征。当前路线图采用单 Track 顺序推进。
 
 ### 6.1 `lessons` 状态机与 YAML 导出协议
 * **无 `.md` 中间文件**：`vega patch export` 直接输出紧凑的 **`export_<track>.yaml`**。
 * **`lessons` 状态流转（`open` → `used`）**：
   * 每条教训记录包含 `id`、`status`（`open` / `used`）、`priority`、`source_run`（触发它的 `run_id`）、`observation`、`suggestion`、`used_by`。
-  * **导出内容**：按 Track 隔离，只抽取优先级最高的未消化教训（`status: open`），**并将每条教训与其当时触发它的原策略 YAML + 核心指标成对打包**；同时附上本 Track Top 2~3 标杆策略、可用特征清单（含近期新增特征）、以及可选 `--crossover-top` 跨 Track 优秀策略样本。
+  * **导出内容**：按 Track 隔离，只抽取优先级最高的未消化教训（`status: open`），**并将每条教训与其当时触发它的原策略 YAML + 核心指标成对打包**；同时附上本 Track Top 2~3 标杆策略与可用特征清单（R2 暂不做跨 Track `crossover`）。
   * **消化闭环**：AI 在产出的 `patch.yaml` 中声明 `addresses_lessons: [...]`，`patch apply` 完成验证后自动将这些教训翻转为 `used`，释放上下文窗口给新问题。
 
 ### 6.2 闭环流程（1 → 5）
-1. **导出上下文（`vega patch export <direction> --track <t>`）**：用 `:memory:` DuckDB 扫描 `runs/` 与 `lessons/`，结合 `catalog.duckdb` 特征列表产出 `export_<track>.yaml`（无历史数据时自动生成冷启动模板）。
-2. **AI 生成提案（Web AI 手动 / `vega loop` 异步并发）**：
-   * 常规轮次：AI 直接输出 `patch.yaml`，包含 `addresses_lessons` 与 `proposals[]`（策略规则）。
-   * 按需特征支线：仅当现有特征不足以表达交易想法时，AI 在同一份 `patch.yaml` 中附带 `new_features`（声明 `name`、`category`、`timeframe`、`python_code`），且 **`proposals` 中必须包含使用该新特征的策略**（只提特征不写策略的提案直接拒收）。
-3. **特征前置落地（仅当含 `new_features` 时触发）**：**先暂停所有 Track 的 AI 迭代（`loop` 持全局屏障，等在途回测结束）**，再执行第 4.3 节的三道门禁，通过后写入 `alpha/<name>.py`、更新 `features/custom_<category>.yaml` 并全量重跑 `vega features build`；门禁失败则立即报错打回（`loop` 模式下带报错重试）。
-4. **校验与研究集回测（`vega patch apply <patch.yaml> --track <t>`）**：剥离可能存在的 Markdown 围栏，校验后分配 `run_id`。以 `read_only=True` 打开研究用 `catalog.duckdb`，在研究数据上执行回测。
+1. **导出上下文（`vega patch export <direction> --track <t>`）**：用 `:memory:` DuckDB 扫描 `runs/` 与 `lessons/`，结合 `catalog.duckdb` 特征列表产出 `exports/<direction>_<track>.yaml`（无历史数据时自动生成冷启动模板）。
+2. **AI 生成提案（Web AI 手动 / `vega loop` 单 Track 顺序执行）**：
+   * AI 输出纯声明式 `patch.yaml`，包含 `addresses_lessons`、`new_lessons`（可选）与 `proposals[]`（策略规则）。**严禁在 `patch.yaml` 中嵌入任何 Python 代码**。
+3. **按需特征独立工作流（R3）**：仅当现有特征不足以表达交易想法时，单独触发特征生成与准入工作流生成独立 `alpha/<name>.py` 与元数据，通过第 4.3 节三道门禁并写入 `VEGA_HOME/alpha/` 与 `VEGA_HOME/features/custom_<category>.yaml`、完成 `vega features build` 后，再在后续策略 YAML 中引用该特征。
+4. **校验与研究集回测（`vega patch apply <patch.yaml> --track <t>`）**：剥离可能存在的 Markdown 围栏、归档原文并整包校验（无 `applying`/`partial` 中间态），通过后分配 `run_id`。以 `read_only=True` 打开研究用 `catalog.duckdb`，在研究数据上执行回测。
 5. **评估、落盘与继续迭代**：将研究指标和各项目标的差距写入不可变 `runs/` 产物，将 `addresses_lessons` 标为 `used`，从成功与失败回测中提炼教训。表现差的候选可以作为下一轮的父策略或反例。进入下一轮时排除已冻结和已验证的候选。留出验证按第 5.3 节独立执行。
 
 ---
@@ -143,12 +142,12 @@ features:
 | :--- | :--- | :--- | :--- |
 | `vega init` / `doctor` | 初始化目录与依赖自检 | `config.yml` | 工作区目录树、环境检查报告 |
 | `vega data pull` / `oanda` | OCI 下载或 OANDA 补数并清洗聚合 | `--instruments`, `--from/--to` | `1m/5m/1h` Parquet、`catalog.duckdb` 视图 |
-| `vega features build` | 读取 `features/*.yaml` 全量重建特征库 | `features/*.yaml`, `alpha/*.py` | `data/features/*.parquet`、`features_5m/1h` 视图 |
-| `vega features add` / `disable` | 校验并注册新 `.py` 特征，或停用旧特征 | `feature.yaml` 或 `<name>` | `alpha/<name>.py`、`custom_*.yaml`、更新特征库 |
+| `vega features build` | 读取内置与自定义特征索引全量重建特征库 | 仓库与 `VEGA_HOME` 特征索引、`alpha/*.py` | `data/features/generations/<id>/`、`features_5m/1h` 视图 |
+| `vega features add` / `disable` | 校验并注册新 `.py` 特征，或停用旧特征 | `feature.yaml` 或 `<name>` | `VEGA_HOME/alpha/<name>.py`、`VEGA_HOME/features/custom_*.yaml`、更新特征库 |
 | `vega run <strategy.yaml>` | 研究集单策略调试回测与归因（始终跑完整研究窗口） | `<strategy.yaml>`, `--save <direction>/<track>`（可选） | 终端绩效表、可选保存 `runs/` 产物 |
-| `vega patch export` | 导出未消化教训+原策略上下文 YAML | `<direction>`, `--track`, `--crossover-top` | `exports/<direction>_<track>.yaml` |
-| `vega patch apply` | 拆解、构造按需特征、回测并归类 | `<patch.yaml>`, `--track` | `runs/` 产物、`lessons` 更新、终端摘要 |
-| `vega loop` | 多 Track 异构 LLM API 异步并发自循环 | `--tracks`, `--iters`, `--max-cost` | 多轮自动迭代结果与全局排行榜 |
+| `vega patch export` | 导出未消化教训+原策略上下文 YAML | `<direction>`, `--track` | `exports/<direction>_<track>.yaml` |
+| `vega patch apply` | 归档、整包校验、回测并更新教训 | `<patch.yaml>`, `--track` | `runs/` 产物、`lessons` 更新、终端摘要 |
+| `vega loop` | 单 Track LLM API 顺序自循环（R4′） | `<direction>`, `--track`, `--iters`, `--max-cost` | 多轮自动迭代结果与只读排行榜 |
 
 ---
 
@@ -159,7 +158,7 @@ features:
 1. **Bid/Ask 撮合准确性测试**：构造包含开盘跳空、盘中极端上下影线与点差扩大的模拟 K 线，验证多空开仓、结构退出和 2% 强制平仓使用对应的 `ask` / `bid` 列与规定的撮合时点。验证收益以开平仓成交价计算，点差只通过报价计入。验证仅开仓条件转为假时维持持仓，独立的结构破坏条件成立时按下一根开盘退出，以及 2% 强制平仓先触发时记为硬止损。
 2. **防未来函数门禁测试**：分别构造合法因果特征与隐含未来函数特征（如居中窗口、全局均值标准化、`np.roll(..., -1)`），验证截断测试能 100% 放行前者、拦截后者。
 3. **跨周期时间对齐测试**：验证 `5m` 策略引用 `1h` 特征时，在任意整点后未满 1 小时内仅可见上一根已收盘的 `1h` bar。
-4. **只读并发与冷启动测试**：验证空 `runs/` 目录下 `patch export` 正常生成冷启动 YAML；多进程同时以 `read_only=True` 打开 `catalog.duckdb` 执行 `patch apply` 无锁冲突。
+4. **只读视图与冷启动测试**：验证空 `runs/` 目录下 `patch export` 正常生成冷启动 YAML；研究回测以 `read_only=True` 打开 `catalog.duckdb` 视图读取且 `TrackBusy` 锁隔离正常。
 5. **端到端闭环冒烟测试**：用现有特征跑通 `export → apply → 回测 → 评估 → 下一轮提案`。首轮候选未达到研究目标时，下一轮仍可引用它的回测证据并提改进。按需新增特征另行验证。
 6. **留出验证隔离测试**：研究集未达标的候选无法启动留出验证。达标候选冻结后可验证一次，报告中保留最终结果。重复验证请求、将已验证候选带回迭代的请求，以及自动循环读取留出数据和结果的请求都应被拦截。
 7. **入场冲突、单笔回撤与窗口边界测试**：空仓时同根 Bar 多空信号同时成立，下一根开盘保持空仓。分别测试多头 Bid 和空头 Ask 的最大不利变动，确认退出成交计入，平仓后报价排除。验证回撤严格超过 `0.5%` 时，每笔已平仓交易只计一次。窗口结束仍未平仓的交易从逐笔结果和各项统计中排除。

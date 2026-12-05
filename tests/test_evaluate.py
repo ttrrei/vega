@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from vega.engine import TRADES_COLUMNS
-from vega.evaluate import Coverage, InstrumentResult, Window, evaluate, rank_runs
+from vega.evaluate import REPORT_VERSION, Coverage, InstrumentResult, Window, evaluate, rank_runs
 
 
 def _trades(rows: list[dict[str, object]]) -> pd.DataFrame:
@@ -96,8 +96,17 @@ def test_evaluate_single_instrument_r0_geomean_risk_and_goals() -> None:
     assert report["risk"]["by_reason"]["stop_gap"]["median"] is None
     assert report["direction"] == {"long_entries": 1, "short_entries": 1, "both": True}
 
-    # G2 is null when years=[]
+    # G1 target=15, G2 is null when years=[]
     goals_by_id = {g["id"]: g for g in report["goals"]}
+    assert REPORT_VERSION == "2"
+    assert goals_by_id["G1"] == {
+        "id": "G1",
+        "description": "Profitable instruments",
+        "target": 15,
+        "actual": 0,
+        "met": False,
+        "gap": 15,
+    }
     assert goals_by_id["G2"]["description"] == "Instrument-year coverage"
     assert goals_by_id["G2"]["met"] is None
     assert goals_by_id["G2"]["actual"] is None
@@ -268,3 +277,107 @@ def test_evaluate_failed_zero_trade_strip_best_tiebreak_and_rank_runs() -> None:
     ])
     assert [r["ref"] for r in ranked["ordered"]] == [("d", "t1", "r0003"), ("d", "t1", "r0002")]
     assert ranked["excluded"] == [{"ref": ("d", "t1", "r0001"), "reasons": ["incomplete", "frozen"]}]
+
+
+def _single_trade_result(inst: str, net_return: float, side: str = "long") -> InstrumentResult:
+    trades = _trades([
+        {
+            "instrument": inst,
+            "side": side,
+            "signal_time": "2024-01-02T10:00:00Z",
+            "entry_time": "2024-01-02T10:00:00Z",
+            "entry_price": 100.0,
+            "exit_time": "2024-01-02T10:05:00Z",
+            "exit_price": 100.0 * (1.0 + net_return) if side == "long" else 100.0 * (1.0 - net_return),
+            "exit_reason": "structure_exit",
+            "net_return": net_return,
+            "max_adverse": 0.0,
+            "bars_held": 1,
+        }
+    ])
+    return InstrumentResult(instrument=inst, status="ok", trades=trades, n_bars=10)
+
+
+def test_evaluate_g1_boundary_14_vs_15_instruments() -> None:
+    universe = [f"INST_{i:02d}" for i in range(1, 22)]
+    window = Window(
+        start=pd.Timestamp("2024-01-01T00:00:00Z"),
+        end=pd.Timestamp("2024-01-08T00:00:00Z"),
+        split="research",
+    )
+    cov = _coverage([("2024-01-01T00:00:00Z", 100, "ok")], years=[])
+
+    # 14 profitable / 7 losing -> met=False, gap=1
+    res_14 = {
+        inst: _single_trade_result(inst, 0.01 if idx < 14 else -0.01, side="long" if idx % 2 == 0 else "short")
+        for idx, inst in enumerate(universe)
+    }
+    rep_14 = evaluate(res_14, universe, cov, window)
+    g1_14 = next(g for g in rep_14["goals"] if g["id"] == "G1")
+    assert rep_14["pool"]["profitable_count"] == 14
+    assert g1_14 == {
+        "id": "G1",
+        "description": "Profitable instruments",
+        "target": 15,
+        "actual": 14,
+        "met": False,
+        "gap": 1,
+    }
+    assert rep_14["goals_all_met"] is False
+
+    # 15 profitable / 6 losing -> met=True, gap=0
+    res_15 = {
+        inst: _single_trade_result(inst, 0.01 if idx < 15 else -0.01, side="long" if idx % 2 == 0 else "short")
+        for idx, inst in enumerate(universe)
+    }
+    rep_15 = evaluate(res_15, universe, cov, window)
+    g1_15 = next(g for g in rep_15["goals"] if g["id"] == "G1")
+    assert rep_15["pool"]["profitable_count"] == 15
+    assert g1_15 == {
+        "id": "G1",
+        "description": "Profitable instruments",
+        "target": 15,
+        "actual": 15,
+        "met": True,
+        "gap": 0,
+    }
+
+
+def test_evaluate_g1_15_and_g5_strip_best_evaluated_separately() -> None:
+    universe = [f"INST_{i:02d}" for i in range(1, 22)]
+    window = Window(
+        start=pd.Timestamp("2024-01-01T00:00:00Z"),
+        end=pd.Timestamp("2024-01-08T00:00:00Z"),
+        split="research",
+    )
+    cov = _coverage([("2024-01-01T00:00:00Z", 100, "ok")], years=[])
+
+    # INST_01: +0.05; INST_02..15 (14 instruments): +0.01; INST_16..21 (6 instruments): -0.002
+    results: dict[str, InstrumentResult] = {}
+    for idx, inst in enumerate(universe):
+        if idx == 0:
+            ret = 0.05
+        elif idx < 15:
+            ret = 0.01
+        else:
+            ret = -0.002
+        results[inst] = _single_trade_result(inst, ret, side="long" if idx % 2 == 0 else "short")
+
+    report = evaluate(results, universe, cov, window)
+    goals_by_id = {g["id"]: g for g in report["goals"]}
+
+    # G1 evaluated on original 21 instruments
+    assert goals_by_id["G1"] == {
+        "id": "G1",
+        "description": "Profitable instruments",
+        "target": 15,
+        "actual": 15,
+        "met": True,
+        "gap": 0,
+    }
+    # G5 evaluated on remaining 20 instruments after removing INST_01 (14 profitable, 6 losing)
+    assert report["strip_best"] is not None
+    assert report["strip_best"]["removed"] == "INST_01"
+    assert report["strip_best"]["median_of_medians"] > 0.0
+    assert report["strip_best"]["geomean_of_geomeans"] > 0.0
+    assert goals_by_id["G5"]["met"] is True
