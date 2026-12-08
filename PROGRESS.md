@@ -1,4 +1,4 @@
-# PROGRESS — 当前切片：R1（R1-6 已完成并实测通过，待确认后提交并进 R1-7）
+# PROGRESS — 当前切片：R1（R1-7 已完成并实测通过，待确认后提交并过门禁 A / 进 R2）
 
 ## 已完成项
 - **R0 基线**：`config`/`errors`、`engine.simulate`、`schema.parse`、`compiler.compile`、`evaluate`、`data`/`catalog`/`store`、`features`、`runner`/`runs`、`tests/test_imports.py`（`42 passed`）— commit `e235a80`
@@ -10,14 +10,19 @@
 - **R1-4 内置基础指标库（25 列）**：在 `features/builtin_talib.yaml` 补齐 `EMA / SMA / RSI / ATR / ADX × [6, 12, 24, 60, 120]` 共 25 列（仅读 `mid_o/h/l/c` 与 `volume`，带精确 `warmup_bars`、`kind`、`unit` 与一句话 `description`）；`schema.py` 扩展量纲相关单位校验 `SCALE_DEPENDENT_UNITS = {"price", "price_delta"}`（禁止 `atr_*` 与常量比较）；补全 25 列清单/unit 联动与全部 5 类指标前缀不变性/bid-ask 隔离测试；同步 `docs/interfaces.md` v0.2.21（`83 passed`）— `3195e78`
 - **R1-5 读特征列投影**：`store.read_features(..., *, columns=None, _token=None)` 在 DuckDB 视图路径与直读 Parquet 路径均支持列投影（`time` + 必要报价列 + 去重保序请求特征列，缺失列抛 `MissingColumns`）；`runner._collect_strategy_features` 按主周期与 `tf:60` 分别提取所需列传入 `read_features`；新增投影与全列逐字节一致回归测试；同步 `docs/interfaces.md` v0.2.22（`85 passed`）— `f5e61cf`
 - **R1-6 最小 CLI 薄壳**：新增 `src/vega/cli.py` 与 `src/vega/__main__.py`（并在 `pyproject.toml` 注册 `[project.scripts] vega = "vega.cli:main"`），支持 `init`、`doctor`（Python 3.12 / TA-Lib / DuckDB UTC / `oci.data_par_url` 有无脱敏报告 / 特征层完整性 / `data.audit` / 未完成 run / 残留锁 / aborted holdout，不检查 `applying` 补丁）、`data pull|ingest|audit`、`features build`、`run [--save <direction>/<track>]`；新增 `tests/test_r1_cli.py`；同步 `docs/interfaces.md` v0.2.23（`89 passed`）— `39d5ac1`
+- **R1-7 真实数据验收与 P1 逐笔对拍**：完成 21 品种 × 25 列真实特征建库（`71.39s`、`2.6G`）与 `vega doctor` 全绿体检；完成全 21 标的完整研究窗口 `runner.run()` 基线与 D4 `n_bars` 分桶统计；完成 `EUR_USD` 2020-03 单月真实 Bid/Ask × 3 条风格策略逐笔对拍（`293 + 54 + 7 = 354` 笔与独立参考实现 100% 一致，含多空、`structure_exit`、2% `stop_loss` 与退出当根重入），固化离线 golden test `tests/test_r1_p1_golden.py` + `tests/fixtures/p1_golden_slices.json`；同步 `docs/interfaces.md` v0.2.24（`93 passed`）— 待提交
 
 ## 验证状态
-- `.venv/bin/python -m pytest -v`：**89 passed in 39.19s**（0 warnings）
-- 真实数据验证：已完成 21 品种真实 M1 数据（48,588,451 行 1m → 9,934,223 行 5m / 833,913 行 1h）`data.pull` + `data.ingest`（167.1s）+ `data.audit()`（58.2s）实测，21/21 全部 `ok: True`、`dropped=0`；逐笔手算对拍在 R1-7 补齐。
+- `.venv/bin/python -m pytest -v`：**93 passed in 38.49s**（0 warnings）
+- 真实数据与性能基线（`~/.vega` 21 品种 2020–2025，48,588,451 行 1m → 9,934,223 行 5m / 833,913 行 1h）：
+  - `data.pull` + `data.ingest`（167.1s）+ `data.audit()`（58.2s），21/21 全部 `ok: True`、`dropped=0`；
+  - `vega features build`（25 列 × 5m/1h，generation `g0001`，`feature_set_id=97d0bff86a29`）：耗时 **`71.39s`**，磁盘占用 **`2.6G`**（单 generation）；`vega doctor` 全项 `[OK]`；
+  - 21 标的完整研究窗口 `runner.run()`（`5m + tf:60` 策略，196,196 笔成交）：耗时 **`93.232s`**，峰值 RSS **`544.01 MiB`**；D4 分桶：`full(n_bars=60)` 151,085 笔（77.01%，`geomean=-0.000571`，`win_rate=27.83%`），`partial(<60)` 45,111 笔（22.99%，`geomean=-0.000528`，`win_rate=22.83%`），`unknown` 0 笔；
+  - P1 逐笔对拍（`EUR_USD` 2020-03）：`p1_s1_5m_ma_cross`（293 笔）、`p1_s2_5m_1h_filter`（54 笔）、`p1_s3_60m_mr`（7 笔）与独立参考实现逐笔 100% 一致（`abs_tol=1e-12`）。
 
 ## 临时裁决
 - `Signals.timeframe_minutes: int = 5`：由 `compiler.compile` 从 `strategy.timeframe_minutes` 写入，供 `engine.simulate` 计算 `signal_time = bar_time + tf`（保持 `simulate(bars, signals, instrument, rules)` 4 参签名；若错需核对 `engine` 与 `compiler` 调用处）
 - `REPORT_VERSION` 在 R1-0 由 `"1"` 升为 `"2"`（因 G1 门槛从 11 调整为 15 改变了 `Report.goals[0]` 与 `goals_all_met`；已与用户确认）
 
 ## 下一步待做
-1. 推进 **R1-7（真实数据验收与对拍，先于门禁 A）**：1 品种 × 1 月真实 Bid/Ask 行情 × 3 条不同策略逐笔手算对拍，并记录 21 标的完整 `runner.run()` 耗时与峰值内存基线写入 `PROGRESS.md`。
+1. 确认提交 R1-7 后，过 **门禁 A（A2 探针 `probe/a2`）** 并推进 **R2（手动单 Track 闭环：`runs`、`lessons`、`patch.export`/`apply`、`prompts/patch_instructions.md`）**。
