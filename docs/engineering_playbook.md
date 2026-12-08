@@ -243,7 +243,7 @@
 
 **对每个任务回答 5 问**（答完才算设计完）：什么触发它？它读写哪些服务？它接着触发什么？人在哪里重新介入？**什么阻止两次运行做同样的工作**（Vega 已决定不查重，重复就重跑；代价是浪费算力，所以靠 `--max-cost` 兜底）？
 
-**【适配】** `--iters`、`--max-cost` 之外，加：每 Track 每轮重试上限；连续 N 轮无新增有效候选自动停；重复率/无效提案率超阈值告警。先单 Track、人审每份 `patch.yaml`（产品手册 R2→P2→R4 的顺序）。
+**【适配】** `--iters`、`--max-cost` 之外，加：每 Track 每轮重试上限；连续 N 轮无新增有效候选自动停；重复率/无效提案率超阈值告警。先单 Track 顺序推进、人审每份 `patch.yaml`（产品手册 R2→P2→R4′ 的顺序）。
 
 ---
 
@@ -308,7 +308,7 @@ _Avoid_：分支、线程
 _Avoid_：止损（不加限定时）
 
 **教训 (Lesson)**：从某次回测提炼的、带证据等级的观察与建议。状态 `open`/`used`。
-**提案 (Patch)**：AI 每轮产出的 `patch.yaml`：`addresses_lessons` + `proposals[]` +（可选）`new_features`。
+**提案 (Patch)**：AI 每轮产出的纯声明式 `patch.yaml`：`addresses_lessons` + `proposals[]` +（可选）`new_lessons`（严禁嵌 Python 代码；新特征由 R3 独立 `alpha/*.py` 工作流生成）。
 
 **研究集 (Research set)**：2020–2025，用于生成、回测、评估与教训更新。
 **留出集 (Holdout)**：2026，冻结后每个候选只验证一次，结果隔离于 AI 上下文。

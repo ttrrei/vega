@@ -29,7 +29,7 @@
   - GitHub `vega` 仓库**只放代码**（含内置 / TA-Lib 特征的定义与计算代码、测试、示例配置）；
   - **OCI（通过 OCI PAR URL 备份）**存放：原始行情数据、**自定义特征代码**（`alpha/*.py`、`features/custom_*.yaml`）、以及策略与研究产出（`runs/`、`lessons/` 等）；
   - **可本地重复复现的数据**（如 `features.build_all` 生成的 `data/features/{5m,1h}/*.parquet` 宽表缓存）既不上 GitHub 也不上 OCI；
-  - OCI 备份实现时机与具体接口（D17）留待后续系统设计阶段确定，不阻塞 R0–R1。
+  - OCI 备份方案已按 **D17（§9）** 定案：R3 前置门禁 C 落地（只增不覆盖 + 时间戳 + `sha256` 清单，2040 年过期可写 PAR），不阻塞 R0–R2。
 - **首轮研究方向**：后续支持多方向推进，首轮真实研究优先从**趋势突破**（如 `trend_breakout`）方向起步；R0 仍先用合成夹具走通机制。
 
 ---
@@ -122,7 +122,7 @@ leaf := {feature: NAME, op: OP, value: NUMBER|BOOL}      # 与常量比
 NAME := 已启用的注册特征 | open | high | low | close     # 后四个是 mid 价格序列。所有特征与条件都只基于 mid【定，D12】；bid/ask 只用于成交与止损（§4.7）
 OP   := eq | ne | gt | gte | lt | lte                    # kind=bool 的特征只许 eq/ne
 ```
-- **不含时间窗口算子**（`held_for`/`within`/`after_event`）【定，D1】：需要"连续 N 根""最近 N 根内出现过"这类逻辑时，AI 通过 `new_features` 写成特征，同样要过防未来门禁。这类键出现即 `UnknownKey`。
+- **不含时间窗口算子**（`held_for`/`within`/`after_event`）【定，D1】：需要"连续 N 根""最近 N 根内出现过"这类逻辑时，在 R3 通过独立 AI 工作流生成 `alpha/<name>.py` 并经 `features.admit` 注册为特征（严禁在 YAML 中嵌代码）。这类键出现即 `UnknownKey`。
 - **不含**止损、止盈、超时、`execution` 块、任何成本字段：出现即 `ForbiddenField`，消息写明原因（2% 止损是引擎常量，成本为零）【定，D10；规格 §5.1 已删 `execution`】。以后若测量滑点，作为全局配置统一应用于所有候选，不做成策略字段。
 - 未列出的键 → `UnknownKey`。至少启用一个入场方向。
 - **`unit=price` 的特征（价格水平，含 `open/high/low/close`）只许用 `ref` 与同 unit 的列比较，不许与常量比较**，违反 → `UnitMismatch`。原因：21 个标的价格量纲相差数万倍（§0），`close > 1.1` 这种条件对 BTC 毫无意义。需要常量阈值时，用无量纲的特征（如以 ATR 为单位的距离、0–100 的振荡指标、0–1 的比率）【建议，由标的构成核对得出】。

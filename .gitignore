@@ -25,3 +25,14 @@ htmlcov/
 .DS_Store
 .vscode/
 .idea/
+
+# Defensive local data / run artifacts (normally under VEGA_HOME)
+data/
+*.parquet
+*.duckdb
+*.zip
+runs/
+lessons/
+exports/
+patches/
+holdout/
