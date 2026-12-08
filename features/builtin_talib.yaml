@@ -1,5 +1,17 @@
 category: builtin_talib
 features:
+  # EMA (mid_c)
+  - name: ema_6
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 5
+    enabled: true
+    params:
+      func: EMA
+      timeperiod: 6
+    description: "6-period exponential moving average of mid close"
   - name: ema_12
     source: talib
     timeframe: both
@@ -11,6 +23,63 @@ features:
       func: EMA
       timeperiod: 12
     description: "12-period exponential moving average of mid close"
+  - name: ema_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 23
+    enabled: true
+    params:
+      func: EMA
+      timeperiod: 24
+    description: "24-period exponential moving average of mid close"
+  - name: ema_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 59
+    enabled: true
+    params:
+      func: EMA
+      timeperiod: 60
+    description: "60-period exponential moving average of mid close"
+  - name: ema_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 119
+    enabled: true
+    params:
+      func: EMA
+      timeperiod: 120
+    description: "120-period exponential moving average of mid close"
+
+  # SMA (mid_c)
+  - name: sma_6
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 5
+    enabled: true
+    params:
+      func: SMA
+      timeperiod: 6
+    description: "6-period simple moving average of mid close"
+  - name: sma_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 11
+    enabled: true
+    params:
+      func: SMA
+      timeperiod: 12
+    description: "12-period simple moving average of mid close"
   - name: sma_24
     source: talib
     timeframe: both
@@ -22,3 +91,196 @@ features:
       func: SMA
       timeperiod: 24
     description: "24-period simple moving average of mid close"
+  - name: sma_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 59
+    enabled: true
+    params:
+      func: SMA
+      timeperiod: 60
+    description: "60-period simple moving average of mid close"
+  - name: sma_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 119
+    enabled: true
+    params:
+      func: SMA
+      timeperiod: 120
+    description: "120-period simple moving average of mid close"
+
+  # RSI (mid_c)
+  - name: rsi_6
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 6
+    enabled: true
+    params:
+      func: RSI
+      timeperiod: 6
+    description: "6-period Relative Strength Index of mid close"
+  - name: rsi_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 12
+    enabled: true
+    params:
+      func: RSI
+      timeperiod: 12
+    description: "12-period Relative Strength Index of mid close"
+  - name: rsi_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 24
+    enabled: true
+    params:
+      func: RSI
+      timeperiod: 24
+    description: "24-period Relative Strength Index of mid close"
+  - name: rsi_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 60
+    enabled: true
+    params:
+      func: RSI
+      timeperiod: 60
+    description: "60-period Relative Strength Index of mid close"
+  - name: rsi_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 120
+    enabled: true
+    params:
+      func: RSI
+      timeperiod: 120
+    description: "120-period Relative Strength Index of mid close"
+
+  # ATR (mid_h/l/c)
+  - name: atr_6
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price_delta
+    warmup_bars: 6
+    enabled: true
+    params:
+      func: ATR
+      timeperiod: 6
+    description: "6-period Average True Range of mid prices"
+  - name: atr_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price_delta
+    warmup_bars: 12
+    enabled: true
+    params:
+      func: ATR
+      timeperiod: 12
+    description: "12-period Average True Range of mid prices"
+  - name: atr_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price_delta
+    warmup_bars: 24
+    enabled: true
+    params:
+      func: ATR
+      timeperiod: 24
+    description: "24-period Average True Range of mid prices"
+  - name: atr_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price_delta
+    warmup_bars: 60
+    enabled: true
+    params:
+      func: ATR
+      timeperiod: 60
+    description: "60-period Average True Range of mid prices"
+  - name: atr_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price_delta
+    warmup_bars: 120
+    enabled: true
+    params:
+      func: ATR
+      timeperiod: 120
+    description: "120-period Average True Range of mid prices"
+
+  # ADX (mid_h/l/c)
+  - name: adx_6
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 11
+    enabled: true
+    params:
+      func: ADX
+      timeperiod: 6
+    description: "6-period Average Directional Movement Index of mid prices"
+  - name: adx_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 23
+    enabled: true
+    params:
+      func: ADX
+      timeperiod: 12
+    description: "12-period Average Directional Movement Index of mid prices"
+  - name: adx_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 47
+    enabled: true
+    params:
+      func: ADX
+      timeperiod: 24
+    description: "24-period Average Directional Movement Index of mid prices"
+  - name: adx_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 119
+    enabled: true
+    params:
+      func: ADX
+      timeperiod: 60
+    description: "60-period Average Directional Movement Index of mid prices"
+  - name: adx_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 239
+    enabled: true
+    params:
+      func: ADX
+      timeperiod: 120
+    description: "120-period Average Directional Movement Index of mid prices"

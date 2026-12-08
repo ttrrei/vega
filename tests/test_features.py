@@ -7,8 +7,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from vega import config, data, features, store
-from vega.errors import BadPrice, BuildBusy, DuplicateFeature, FeaturesBuilding
+from vega import config, data, features, schema, store
+from vega.errors import BadPrice, BuildBusy, DuplicateFeature, FeaturesBuilding, UnitMismatch
 
 
 def _make_bars_df(n: int = 200, *, start: str = "2024-01-02T00:00:00Z") -> pd.DataFrame:
@@ -165,3 +165,111 @@ def test_build_all_atomic_publish_lock_and_rollback(tmp_path: Path, monkeypatch:
     )
     with pytest.raises(FeaturesBuilding):
         store.read_features("EUR_USD", 5, split=store.Split.RESEARCH)
+
+
+def test_builtin_25_indicators_inventory_units_and_schema_linkage() -> None:
+    reg = features.list_features()
+    windows = (6, 12, 24, 60, 120)
+    expected_specs: dict[str, tuple[str, int]] = {}
+    for w in windows:
+        expected_specs[f"ema_{w}"] = ("price", w - 1)
+        expected_specs[f"sma_{w}"] = ("price", w - 1)
+        expected_specs[f"rsi_{w}"] = ("osc100", w)
+        expected_specs[f"atr_{w}"] = ("price_delta", w)
+        expected_specs[f"adx_{w}"] = ("osc100", 2 * w - 1)
+
+    by_name = {s.name: s for s in reg}
+    assert set(by_name) == set(expected_specs)
+    assert len(reg) == 25
+
+    allowed_units = {"price", "price_delta", "osc100", "bool"}
+    for name, (exp_unit, exp_warmup) in expected_specs.items():
+        spec = by_name[name]
+        assert spec.source == "talib"
+        assert spec.timeframe == "both"
+        assert spec.kind == "value"
+        assert spec.unit in allowed_units
+        assert spec.unit == exp_unit
+        assert spec.warmup_bars == exp_warmup
+        assert spec.enabled is True
+        assert spec.description.strip() != ""
+
+    valid_yaml = """
+name: r1_4_unit_check
+timeframe_minutes: 5
+hypothesis:
+  long:
+    structure: "Trend + volatility expansion + RSI/ADX filter"
+    break_condition: "EMA crosses below SMA"
+  short: null
+entry:
+  long:
+    all:
+      - {feature: close, op: gt, ref: ema_12}
+      - {feature: rsi_12, op: lt, value: 30}
+      - {feature: adx_24, op: gte, value: 25}
+      - {feature: atr_6, op: lt, ref: atr_24}
+  short: null
+exit:
+  long:
+    any:
+      - {feature: ema_12, op: lt, ref: sma_24}
+  short: null
+"""
+    parsed = schema.parse(valid_yaml, reg)
+    assert parsed.name == "r1_4_unit_check"
+
+    # Cross-unit and constant-vs-scale-dependent comparisons must fail with UnitMismatch
+    for bad_leaf in (
+        "{feature: ema_12, op: gt, value: 1.1}",
+        "{feature: atr_12, op: gt, value: 0.001}",
+        "{feature: close, op: gt, ref: atr_12}",
+        "{feature: rsi_12, op: gt, ref: atr_12}",
+        "{feature: ema_12, op: gt, ref: rsi_12}",
+    ):
+        bad_yaml = valid_yaml.replace("{feature: close, op: gt, ref: ema_12}", bad_leaf)
+        with pytest.raises(UnitMismatch):
+            schema.parse(bad_yaml, reg)
+
+
+def test_builtin_all_25_indicators_warmup_prefix_invariance_and_mid_only() -> None:
+    reg = features.list_features()
+    assert len(reg) == 25
+    bars = _make_bars_df(300)
+    feats = features.compute_table(bars, reg, tf=5)
+
+    for spec in reg:
+        arr = feats[spec.name].to_numpy(dtype=np.float64)
+        assert np.all(np.isnan(arr[: spec.warmup_bars])), f"{spec.name} warmup NaN mismatch"
+        assert np.all(np.isfinite(arr[spec.warmup_bars :])), f"{spec.name} non-finite after warmup"
+
+    for k in (50, 150, 260, 299):
+        trunc = features.compute_table(bars.iloc[:k].reset_index(drop=True), reg, tf=5)
+        for spec in reg:
+            np.testing.assert_allclose(
+                feats[spec.name].to_numpy()[:k],
+                trunc[spec.name].to_numpy()[:k],
+                rtol=1e-9,
+                atol=1e-12,
+                equal_nan=True,
+            )
+
+    # Mutating bid/ask quotes must not alter any indicator value (mid/volume only)
+    bars_diff_quotes = bars.copy()
+    for col in ("bid_o", "bid_h", "bid_l", "bid_c", "ask_o", "ask_h", "ask_l", "ask_c"):
+        bars_diff_quotes[col] = bars_diff_quotes[col] * 1.5
+    feats_diff_quotes = features.compute_table(bars_diff_quotes, reg, tf=5)
+    for spec in reg:
+        np.testing.assert_array_equal(
+            feats[spec.name].to_numpy(),
+            feats_diff_quotes[spec.name].to_numpy(),
+        )
+
+    # Pure mid+volume input without bid/ask columns succeeds identically
+    mid_only = bars[["time", "volume", "n_bars", "mid_o", "mid_h", "mid_l", "mid_c"]].copy()
+    feats_mid_only = features.compute_table(mid_only, reg, tf=5)
+    for spec in reg:
+        np.testing.assert_array_equal(
+            feats[spec.name].to_numpy(),
+            feats_mid_only[spec.name].to_numpy(),
+        )

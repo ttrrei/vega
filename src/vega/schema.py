@@ -47,6 +47,7 @@ FORBIDDEN_PREFIXES = (
 )
 
 PRICE_ALIASES = frozenset({"open", "high", "low", "close"})
+SCALE_DEPENDENT_UNITS = frozenset({"price", "price_delta"})
 
 
 @dataclass(frozen=True)
@@ -326,8 +327,11 @@ def _validate_condition(
         else:
             if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
                 raise UnitMismatch(f"Numeric feature '{feat_spec.name}' requires finite number", path=val_path)
-            if feat_spec.unit == "price":
-                raise UnitMismatch("Price-unit feature cannot be compared against a constant", path=val_path)
+            if feat_spec.unit in SCALE_DEPENDENT_UNITS:
+                raise UnitMismatch(
+                    f"Scale-dependent unit '{feat_spec.unit}' cannot be compared against a constant",
+                    path=val_path,
+                )
     else:
         assert ref_spec is not None
         ref_path = _join_path(path, "ref")

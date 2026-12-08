@@ -1,4 +1,4 @@
-# Vega 接口定义（v0.2.20）
+# Vega 接口定义（v0.2.21）
 
 > 本文件是**各步骤、各接口、各功能的唯一定义**。规格（做什么）见 `requirements.md`；这里定"怎么接"。
 > 标记：**【定】**＝规格或你已决定；**【建议】**＝我的提议；**【待定】**＝需要你拍板，集中在 §9，每条都带默认建议，回复"按建议"即可。
@@ -125,7 +125,7 @@ OP   := eq | ne | gt | gte | lt | lte                    # kind=bool 的特征�
 - **不含时间窗口算子**（`held_for`/`within`/`after_event`）【定，D1】：需要"连续 N 根""最近 N 根内出现过"这类逻辑时，在 R3 通过独立 AI 工作流生成 `alpha/<name>.py` 并经 `features.admit` 注册为特征（严禁在 YAML 中嵌代码）。这类键出现即 `UnknownKey`。
 - **不含**止损、止盈、超时、`execution` 块、任何成本字段：出现即 `ForbiddenField`，消息写明原因（2% 止损是引擎常量，成本为零）【定，D10；规格 §5.1 已删 `execution`】。以后若测量滑点，作为全局配置统一应用于所有候选，不做成策略字段。
 - 未列出的键 → `UnknownKey`。至少启用一个入场方向。
-- **`unit=price` 的特征（价格水平，含 `open/high/low/close`）只许用 `ref` 与同 unit 的列比较，不许与常量比较**，违反 → `UnitMismatch`。原因：21 个标的价格量纲相差数万倍（§0），`close > 1.1` 这种条件对 BTC 毫无意义。需要常量阈值时，用无量纲的特征（如以 ATR 为单位的距离、0–100 的振荡指标、0–1 的比率）【建议，由标的构成核对得出】。
+- **`unit=price`（价格水平，含 `open/high/low/close`、`ema_*`、`sma_*`）与 `unit=price_delta`（价格差幅，如 `atr_*`）等量纲相关特征只许用 `ref` 与同 unit 的列比较，不许与常量比较**，违反 → `UnitMismatch`。原因：21 个标的价格量纲相差数万倍（§0），`close > 1.1` 或 `atr_12 > 0.001` 对 BTC 毫无意义。需要常量阈值时，用无量纲的特征（如以 ATR 为单位的距离、0–100 的振荡指标 `osc100`、0–1 的比率）【建议，由标的构成核对得出】。
 - `hypothesis.<side>` 与 `entry.<side>` 同时启用或同时为 null，两个字段非空。**程序只验证非空与引用，验证不了声明是否真对应 `exit` 条件**（例如把 `close > 0` 写成 exit、再配一段结构说明，也能通过 schema）。这一点靠人在冻结前核对（§4.14 `confirmed_structure`），并靠 `risk.by_reason`（各退出原因的笔数、占比、`median_bars_held`）暴露：退出几乎都发生在第 1–2 根的策略值得怀疑【评审 F18】。
 - **严格加载**【建议，借自 Lyra】：拒绝重复键、YAML 锚点/别名、`NaN/Inf`、嵌套深度 >16、文件 >32KB；所有错误带 YAML 路径（如 `entry.long.all[1].feature`）。
 - **`parse` 的错误码与路径约定**【独立验证任务 1 样例后裁决，v0.2.12】
@@ -563,7 +563,7 @@ L5  cli
 | 切片 | 要实现的接口 | 验收 |
 | :--- | :--- | :--- |
 | **R0 走通骨架** | `data`（1 标的 ingest）、`store`（研究读）、`features.compute_table/build_all`（2 个内置特征）、`schema.parse`、`compiler.compile`（无 `tf:60`）、`engine`、`evaluate`（单标的）、`runner.run`、`runs.write_run` | EUR_USD 一个月 × 1 条手写策略，成交与手算逐笔一致；两个内置特征的前缀不变性测试通过；跳空、结构退出、冲突入场、退出当根重入等边界由 §4.7 的合成 fixture 覆盖 |
-| **R1 全量与评估** | **R1-0** G1=15 与文档同步；**R1-1** 21 标的 `ingest`/`audit`/`pull`；**R1-2** 开放 60m 主周期、`store.coverage` 边界隔离与 `store.list_instruments` 优化（✅）；**R1-3** `evaluate` 全目标与 D4 分桶检查（✅）；**R1-4** 内置基础指标库（`EMA/SMA/RSI/ATR/ADX × [6,12,24,60,120]`，25 列）；**R1-5** `store.read_features(..., columns=None)`；**R1-6** 最小 CLI；**R1-7** 1 品种 × 1 月 × 3 策略真实 Bid/Ask 逐笔手算对拍 + 21 标的性能基线（**先于门禁 A**） | 规格 §8 的 1、3、7；报告可复现；`PROGRESS.md` 更新。完成后过**门禁 A**（`probe/a2`：≥11/21 盈利且全池几何平均 > 0） |
+| **R1 全量与评估** | **R1-0** G1=15 与文档同步；**R1-1** 21 标的 `ingest`/`audit`/`pull`；**R1-2** 开放 60m 主周期、`store.coverage` 边界隔离与 `store.list_instruments` 优化（✅）；**R1-3** `evaluate` 全目标与 D4 分桶检查（✅）；**R1-4** 内置基础指标库（`EMA/SMA/RSI/ATR/ADX × [6,12,24,60,120]`，25 列 ✅）；**R1-5** `store.read_features(..., columns=None)`；**R1-6** 最小 CLI；**R1-7** 1 品种 × 1 月 × 3 策略真实 Bid/Ask 逐笔手算对拍 + 21 标的性能基线（**先于门禁 A**） | 规格 §8 的 1、3、7；报告可复现；`PROGRESS.md` 更新。完成后过**门禁 A**（`probe/a2`：≥11/21 盈利且全池几何平均 > 0） |
 | **R2 单 Track 手动闭环** | `runs`、`lessons`、`patch.export`（无 `crossover`）、`patch.apply`（简化三态 `applied\|rejected\|failed`，严禁代码字段）；定稿 `prompts/patch_instructions.md` | 规格 §8 的 4（冷启动）、5；完成后过**门禁 B** |
 | **R3 按需特征（前置门禁 C）** | **前置门禁 C** OCI 最小备份/恢复（D17）；独立 AI 工作流生成 `.py` + `features.admit` 沙箱与 AST（含禁 numpy 文件读写）+ `build_all`（`keep_generations=2`） | 临时目录删除恢复一致性演练；规格 §8 的 2 |
 | **R4′ 单 Track 自动 loop** | **前置 P2 探针**；`LLMClient`（先接 Gemini）；单 Track 顺序 `loop.run`；只读排行榜 | P2 通过且带教训优于不带；成本可控 |
@@ -623,6 +623,8 @@ R0 的链路：`data.ingest(EUR_USD) → features.build_all(2 个特征) → run
 ---
 
 ## 10. 变更记录（新的在上）
+
+**v0.2.21（2026-12-08，R1-4 切片同步）**：`features/builtin_talib.yaml` 补齐 `EMA / SMA / RSI / ATR / ADX × [6, 12, 24, 60, 120]` 共 25 列内置基础指标；§2.3 明确 `price_delta`（如 `atr_*`）同属量纲相关 unit、只许同 unit `ref` 比较且禁止与常量比较（`schema.parse` 同步拦截为 `UnitMismatch`）；§6 标为 R1-4 ✅。
 
 **v0.2.20（2026-12-08，R1-3 切片同步）**：§4.8/§6 补全 `evaluate` 全目标与周分布 `ge5/ge10/ge15` 边界回归测试，并新增 D4 纯函数诊断 `inspect_1h_n_bars_buckets(results, bars_1h, *, timeframe_minutes=5)`（按 1h `n_bars` 分桶检查 `full` vs `partial` 过滤污染，不改 `Report` 既有字段与 `REPORT_VERSION`）。
 
