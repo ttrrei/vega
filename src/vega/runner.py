@@ -125,9 +125,6 @@ def run(
     reg = list(registry) if registry is not None else features.list_features()
     strategy = schema.parse(strategy_text, reg)
 
-    if strategy.timeframe_minutes != 5:
-        raise NotImplementedError("60m primary timeframe is deferred to R1")
-
     m_start = store.manifest(split=sp)
     if m_start.get("state") != "ready":
         raise FeaturesBuilding(f"Features manifest state is '{m_start.get('state')}', expected 'ready'")

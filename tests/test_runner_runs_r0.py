@@ -121,7 +121,7 @@ def test_r0_end_to_end_pipeline_determinism_and_runs_write(tmp_path: Path) -> No
     assert [r["run_id"] for r in runs.list_runs("trend_breakout", "t1")] == ["r0001", "r0002"]
 
 
-def test_runner_60m_not_implemented_and_instrument_isolation(tmp_path: Path) -> None:
+def test_runner_instrument_isolation_and_60m_primary_allowed(tmp_path: Path) -> None:
     zpath = tmp_path / "r0_eur.zip"
     _build_r0_m1_zip(zpath)
     data.ingest(zpath, instruments=["EUR_USD"])
@@ -140,10 +140,10 @@ def test_runner_60m_not_implemented_and_instrument_isolation(tmp_path: Path) -> 
     assert res.report["pool"]["n_failed"] == 1
     assert res.report["pool"]["complete"] is False
 
-    # 60m main timeframe raises NotImplementedError in R0
+    # 60m main timeframe is open in R1-2 (no longer raises NotImplementedError)
     yaml_60 = R0_STRATEGY_YAML.replace("timeframe_minutes: 5", "timeframe_minutes: 60")
-    with pytest.raises(NotImplementedError):
-        runner.run(yaml_60, split=store.Split.RESEARCH, instruments=["EUR_USD"], registry=reg)
+    res_60 = runner.run(yaml_60, split=store.Split.RESEARCH, instruments=["EUR_USD"], registry=reg)
+    assert res_60.results["EUR_USD"].status == "ok"
 
 
 def test_runner_manifest_checks_and_runs_rejects_holdout_split(tmp_path: Path) -> None:

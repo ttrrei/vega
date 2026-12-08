@@ -153,14 +153,39 @@ def list_instruments(split: Split | str = Split.RESEARCH, *, _token: Any = None)
     layout = config.paths()
     if not layout.data_5m.is_dir():
         return []
+    parquets = sorted(layout.data_5m.glob("*.parquet"))
+    if not parquets:
+        return []
+    if sp != Split.RESEARCH:
+        return [p.stem for p in parquets]
+
+    manifest_insts = ingest_manifest(layout).get("instruments", {})
     out: list[str] = []
-    for p in sorted(layout.data_5m.glob("*.parquet")):
+    missing_from_manifest: list[Path] = []
+    for p in parquets:
         inst = p.stem
-        if sp == Split.RESEARCH:
-            df = read_bars(inst, 5, split=Split.RESEARCH)
-            if len(df) == 0:
-                continue
-        out.append(inst)
+        record = manifest_insts.get(inst)
+        if isinstance(record, dict) and "rows" in record:
+            if int(record.get("rows", 0) or 0) > 0:
+                out.append(inst)
+        else:
+            missing_from_manifest.append(p)
+
+    if missing_from_manifest:
+        con = catalog.open_catalog(":memory:")
+        try:
+            cutoff = RESEARCH_END.to_pydatetime()
+            for p in missing_from_manifest:
+                escaped = str(p).replace("'", "''")
+                row = con.execute(
+                    f"SELECT 1 FROM read_parquet('{escaped}') WHERE time < ? LIMIT 1",
+                    [cutoff],
+                ).fetchone()
+                if row is not None:
+                    out.append(p.stem)
+        finally:
+            con.close()
+        out.sort()
     return out
 
 
@@ -301,6 +326,8 @@ def _complete_years(start: pd.Timestamp, end: pd.Timestamp) -> list[int]:
     e = pd.Timestamp(end)
     s = s.tz_localize("UTC") if s.tzinfo is None else s.tz_convert("UTC")
     e = e.tz_localize("UTC") if e.tzinfo is None else e.tz_convert("UTC")
+    if e <= s:
+        return []
     years: list[int] = []
     for y in range(s.year, e.year + 1):
         y_start = pd.Timestamp(f"{y}-01-01T00:00:00Z")
@@ -310,15 +337,20 @@ def _complete_years(start: pd.Timestamp, end: pd.Timestamp) -> list[int]:
     return years
 
 
-def coverage(window: Window) -> Coverage:
+def coverage(window: Window, *, _token: Any = None) -> Coverage:
     """Compute weekly 5m quote coverage and complete calendar years for window."""
+    sp = _normalize_split(window.split)
+    _check_split_access(sp, _token)
     layout = config.paths()
     s = pd.Timestamp(window.start)
     e = pd.Timestamp(window.end)
     s = s.tz_localize("UTC") if s.tzinfo is None else s.tz_convert("UTC")
     e = e.tz_localize("UTC") if e.tzinfo is None else e.tz_convert("UTC")
-    if window.split == "research" and e > RESEARCH_END:
-        e = RESEARCH_END
+    if sp == Split.RESEARCH:
+        if s < RESEARCH_START:
+            s = RESEARCH_START
+        if e > RESEARCH_END:
+            e = RESEARCH_END
 
     week_starts = _enumerate_utc_weeks(s, e)
     years = _complete_years(s, e)

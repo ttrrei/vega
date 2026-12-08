@@ -1,4 +1,4 @@
-# Vega 接口定义（v0.2.18）
+# Vega 接口定义（v0.2.19）
 
 > 本文件是**各步骤、各接口、各功能的唯一定义**。规格（做什么）见 `requirements.md`；这里定"怎么接"。
 > 标记：**【定】**＝规格或你已决定；**【建议】**＝我的提议；**【待定】**＝需要你拍板，集中在 §9，每条都带默认建议，回复"按建议"即可。
@@ -462,8 +462,8 @@ coverage(window) -> Coverage
 
 - **为什么先裁再撮合**：`compile` 在含左侧余量的整帧上算信号（1h 滞后与预热要用），但窗口外的报价不得参与成交或平仓。裁剪之后，窗口内最后一根上排队的入场自然作废、窗口末未平仓自然丢弃（引擎规则 2、7），窗口之前的信号也不会开仓【评审 F01】。
 - `meta` 不含 `run_id`（写盘时才分配），含 `features_used`（§2.9）。`parse` 失败、`FeaturesChanged` 直接抛出，不产出部分结果。
-- R0 只实现 5m 主周期的取表分支，60m 主周期在 R1 补测试；在此之前遇到 60m 策略抛 `NotImplementedError`，不得静默按 5m 跑【评审 F11】。
-- 测试：3 个小标的 fixture 端到端；其中 1 个缺报价列→该标的 `failed`、其余正常；同输入两次的 `report` 逐字节相同；HOLDOUT 窗口：构造窗口末入场与窗口外跳空，窗口外的报价与信号不产生任何成交；60m 主周期策略取 60m 表（R1）。
+- 60m 主周期与 5m+`tf:60` 辅助条件均已开放：按 `strategy.timeframe_minutes` 取主表（缺 1h 表时该标的记为 `failed`，不得静默回退到 5m），`store.coverage` 始终读 5m 层【评审 F11】。
+- 测试：3 个小标的 fixture 端到端；其中 1 个缺报价列→该标的 `failed`、其余正常；同输入两次的 `report` 逐字节相同；HOLDOUT 窗口：构造窗口末入场与窗口外跳空，窗口外的报价与信号不产生任何成交；60m 主周期策略取 60m 表（`signal_time = bar_time + 60m`、缺 1h 表隔离为 `failed`）与 5m 主周期含 `tf:60` 辅助条件端到端。
 
 ### 4.10 `runs`
 - `write_run(direction, track, strategy_text, result, *, parent_run=None, patch_id=None) -> run_id` ⬜；`result.meta.split` 不是 `research` → `WrongSplit`（留出结果只能写进 `holdout/`，不能进 `runs/`）。
@@ -562,7 +562,7 @@ L5  cli
 | 切片 | 要实现的接口 | 验收 |
 | :--- | :--- | :--- |
 | **R0 走通骨架** | `data`（1 标的 ingest）、`store`（研究读）、`features.compute_table/build_all`（2 个内置特征）、`schema.parse`、`compiler.compile`（无 `tf:60`）、`engine`、`evaluate`（单标的）、`runner.run`、`runs.write_run` | EUR_USD 一个月 × 1 条手写策略，成交与手算逐笔一致；两个内置特征的前缀不变性测试通过；跳空、结构退出、冲突入场、退出当根重入等边界由 §4.7 的合成 fixture 覆盖 |
-| **R1 全量与评估** | **R1-0** G1=15 与文档同步；**R1-1** 21 标的 `ingest`/`audit`/`pull`；**R1-2** `tf:60` 与 `store.coverage`；**R1-3** `evaluate` 全目标与 D4 分桶检查；**R1-4** 内置基础指标库（`EMA/SMA/RSI/ATR/ADX × [6,12,24,60,120]`，25 列）；**R1-5** `store.read_features(..., columns=None)`；**R1-6** 最小 CLI；**R1-7** 1 品种 × 1 月 × 3 策略真实 Bid/Ask 逐笔手算对拍 + 21 标的性能基线（**先于门禁 A**） | 规格 §8 的 1、3、7；报告可复现；`PROGRESS.md` 更新。完成后过**门禁 A**（`probe/a2`：≥11/21 盈利且全池几何平均 > 0） |
+| **R1 全量与评估** | **R1-0** G1=15 与文档同步；**R1-1** 21 标的 `ingest`/`audit`/`pull`；**R1-2** 开放 60m 主周期、`store.coverage` 边界隔离与 `store.list_instruments` 优化（✅）；**R1-3** `evaluate` 全目标与 D4 分桶检查；**R1-4** 内置基础指标库（`EMA/SMA/RSI/ATR/ADX × [6,12,24,60,120]`，25 列）；**R1-5** `store.read_features(..., columns=None)`；**R1-6** 最小 CLI；**R1-7** 1 品种 × 1 月 × 3 策略真实 Bid/Ask 逐笔手算对拍 + 21 标的性能基线（**先于门禁 A**） | 规格 §8 的 1、3、7；报告可复现；`PROGRESS.md` 更新。完成后过**门禁 A**（`probe/a2`：≥11/21 盈利且全池几何平均 > 0） |
 | **R2 单 Track 手动闭环** | `runs`、`lessons`、`patch.export`（无 `crossover`）、`patch.apply`（简化三态 `applied\|rejected\|failed`，严禁代码字段）；定稿 `prompts/patch_instructions.md` | 规格 §8 的 4（冷启动）、5；完成后过**门禁 B** |
 | **R3 按需特征（前置门禁 C）** | **前置门禁 C** OCI 最小备份/恢复（D17）；独立 AI 工作流生成 `.py` + `features.admit` 沙箱与 AST（含禁 numpy 文件读写）+ `build_all`（`keep_generations=2`） | 临时目录删除恢复一致性演练；规格 §8 的 2 |
 | **R4′ 单 Track 自动 loop** | **前置 P2 探针**；`LLMClient`（先接 Gemini）；单 Track 顺序 `loop.run`；只读排行榜 | P2 通过且带教训优于不带；成本可控 |
@@ -622,6 +622,8 @@ R0 的链路：`data.ingest(EUR_USD) → features.build_all(2 个特征) → run
 ---
 
 ## 10. 变更记录（新的在上）
+
+**v0.2.19（2026-12-08，R1-2 切片同步）**：§4.9/§6 移除“60m 策略抛 `NotImplementedError`”的旧描述，开放 60m 主周期与 5m+`tf:60` 辅助条件端到端执行（缺 1h 表隔离为 `failed`、`coverage` 仍读 5m 层）；同步 `store.coverage` 拒绝 non-research split 并裁剪窗口至 `[RESEARCH_START, RESEARCH_END)`，以及 `store.list_instruments(RESEARCH)` 基于 `_ingest_manifest.json` / `LIMIT 1` 优化。
 
 **v0.2.18（2026-12-05，按 `VEGA_ROADMAP_SUPPLEMENT.md` R1-0 同步）**：§2.8/§2.11/§4.8 将正式 G1 门槛从 11 改为 15（常量 `G1_MIN_PROFITABLE = 15`，`REPORT_VERSION` 升为 `"2"`；门禁 A 的 A2 探针底线保留 `≥11/21`）；§2.12/§4.12 严禁 `patch.yaml` 内嵌 Python 代码，简化 `patch` 状态为 `applied|rejected|failed` 且 R2 不做 `crossover`；§4.4 `store.read_features` 增加 `columns` 列投影参数；§4.5 明确独立 `.py` 生成工作流、AST 禁 `numpy` 文件读写、子进程沙箱与 `keep_generations=2`；§4.13 `loop` 改为 R4′ 单 Track 顺序执行（先接 Gemini）；§4.14 `holdout` 标为推迟；§4.15/§6/§9(D17) 同步 R1–R4′ 切片与 OCI 只增不覆盖最小备份/恢复设计。
 

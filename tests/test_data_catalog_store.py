@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from vega import catalog, config, data, store
-from vega.errors import HoldoutLocked, MissingColumns, NoData
+from vega.errors import HoldoutLocked, MissingColumns, NoData, PrepLocked
 from vega.evaluate import Window
 
 
@@ -207,3 +207,124 @@ def test_store_coverage_three_weeks_fixture(tmp_path: Path) -> None:
     assert statuses["2024-01-15"] == "thin_quotes"
     assert statuses["2024-01-22"] == "partial_edge"
     assert cov.years == []
+
+
+def _write_5m_fixture(times: list[pd.Timestamp], name: str = "EUR_USD") -> None:
+    p5 = config.paths().data_5m
+    p5.mkdir(parents=True, exist_ok=True)
+    df = pd.DataFrame({
+        "time": pd.DatetimeIndex(times, tz="UTC"),
+        "volume": np.ones(len(times), dtype=np.int64),
+        "n_bars": np.full(len(times), 5, dtype=np.int16),
+        "mid_o": 1.1, "mid_h": 1.1, "mid_l": 1.1, "mid_c": 1.1,
+        "bid_o": 1.09, "bid_h": 1.09, "bid_l": 1.09, "bid_c": 1.09,
+        "ask_o": 1.11, "ask_h": 1.11, "ask_l": 1.11, "ask_c": 1.11,
+    })
+    df.to_parquet(p5 / f"{name}.parquet", index=False)
+
+
+def test_store_coverage_rejects_non_research_splits() -> None:
+    _write_5m_fixture([pd.Timestamp("2024-01-01T00:00:00Z")])
+
+    with pytest.raises(HoldoutLocked):
+        store.coverage(Window(
+            start=pd.Timestamp("2026-01-01T00:00:00Z"),
+            end=pd.Timestamp("2026-02-01T00:00:00Z"),
+            split="holdout",
+        ))
+
+    with pytest.raises(PrepLocked):
+        store.coverage(Window(
+            start=pd.Timestamp("2024-01-01T00:00:00Z"),
+            end=pd.Timestamp("2024-02-01T00:00:00Z"),
+            split="prep",  # type: ignore[arg-type]
+        ))
+
+
+def test_store_coverage_clamps_window_to_research_bounds_and_full_years() -> None:
+    times = [
+        pd.Timestamp("2019-12-31T23:55:00Z"),  # before RESEARCH_START -> excluded
+        pd.Timestamp("2020-01-01T00:00:00Z"),  # week 2019-12-30 inside research
+        *list(pd.date_range("2020-01-06T00:00:00Z", periods=10, freq="5min", tz="UTC")),
+        pd.Timestamp("2025-12-31T23:55:00Z"),  # week 2025-12-29 inside research
+        pd.Timestamp("2026-01-01T00:00:00Z"),  # at RESEARCH_END -> excluded
+    ]
+    _write_5m_fixture(times)
+
+    cov = store.coverage(Window(
+        start=pd.Timestamp("2019-01-01T00:00:00Z"),
+        end=pd.Timestamp("2026-06-01T00:00:00Z"),
+        split="research",
+    ))
+    assert cov.years == [2020, 2021, 2022, 2023, 2024, 2025]
+
+    first_week = cov.weeks.iloc[0]
+    last_week = cov.weeks.iloc[-1]
+    assert pd.Timestamp(first_week["week_start"]) == pd.Timestamp("2019-12-30T00:00:00Z")
+    assert first_week["status"] == "partial_edge"
+    assert first_week["pool_bars"] == 1  # 2019-12-31 row excluded
+    assert pd.Timestamp(last_week["week_start"]) == pd.Timestamp("2025-12-29T00:00:00Z")
+    assert last_week["status"] == "partial_edge"
+    assert last_week["pool_bars"] == 1  # 2026-01-01 row excluded
+
+    after_end = store.coverage(Window(
+        start=pd.Timestamp("2026-01-01T00:00:00Z"),
+        end=pd.Timestamp("2026-02-01T00:00:00Z"),
+        split="research",
+    ))
+    assert len(after_end.weeks) == 0
+    assert after_end.years == []
+
+    before_start = store.coverage(Window(
+        start=pd.Timestamp("2019-01-01T00:00:00Z"),
+        end=pd.Timestamp("2019-12-31T00:00:00Z"),
+        split="research",
+    ))
+    assert len(before_start.weeks) == 0
+    assert before_start.years == []
+
+
+def test_store_coverage_even_median_zero_baseline_and_zero_quote_weeks() -> None:
+    times = [
+        # Even non-edge weeks in [2024-01-01, 2024-01-29):
+        # 2024-01-01: 0, 2024-01-08: 80, 2024-01-15: 200, 2024-01-22: 300
+        # median = (80 + 200) / 2 = 140; 60% = 84 -> 0 and 80 are thin_quotes
+        *list(pd.date_range("2024-01-08T00:00:00Z", periods=80, freq="5min", tz="UTC")),
+        *list(pd.date_range("2024-01-15T00:00:00Z", periods=200, freq="5min", tz="UTC")),
+        *list(pd.date_range("2024-01-22T00:00:00Z", periods=300, freq="5min", tz="UTC")),
+        # Majority zero-quote weeks in [2024-02-05, 2024-02-26):
+        # 2024-02-05: 0, 2024-02-12: 0, 2024-02-19: 12 -> baseline = 0
+        *list(pd.date_range("2024-02-19T00:00:00Z", periods=12, freq="5min", tz="UTC")),
+    ]
+    _write_5m_fixture(times)
+
+    cov_even = store.coverage(Window(
+        start=pd.Timestamp("2024-01-01T00:00:00Z"),
+        end=pd.Timestamp("2024-01-29T00:00:00Z"),
+        split="research",
+    ))
+    statuses_even = dict(zip(
+        [pd.Timestamp(w).strftime("%Y-%m-%d") for w in cov_even.weeks["week_start"]],
+        cov_even.weeks["status"],
+    ))
+    assert statuses_even == {
+        "2024-01-01": "thin_quotes",
+        "2024-01-08": "thin_quotes",
+        "2024-01-15": "ok",
+        "2024-01-22": "ok",
+    }
+
+    cov_zero_base = store.coverage(Window(
+        start=pd.Timestamp("2024-02-05T00:00:00Z"),
+        end=pd.Timestamp("2024-02-26T00:00:00Z"),
+        split="research",
+    ))
+    statuses_zero = dict(zip(
+        [pd.Timestamp(w).strftime("%Y-%m-%d") for w in cov_zero_base.weeks["week_start"]],
+        cov_zero_base.weeks["status"],
+    ))
+    assert statuses_zero == {
+        "2024-02-05": "thin_quotes",
+        "2024-02-12": "thin_quotes",
+        "2024-02-19": "ok",
+    }
