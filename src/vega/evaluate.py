@@ -12,6 +12,7 @@ import pandas as pd
 REPORT_VERSION = "2"
 G1_MIN_PROFITABLE = 15
 EXIT_REASONS = ("structure_exit", "stop_loss", "stop_gap")
+N_BARS_BUCKET_ORDER = ("1-15", "16-30", "31-45", "46-59", "60", "unknown")
 
 
 @dataclass(frozen=True)
@@ -483,3 +484,140 @@ def rank_runs(runs: Sequence[Mapping[str, Any]]) -> dict[str, list[dict[str, Any
 
     ordered = sorted(eligible, key=_sort_key)
     return {"ordered": ordered, "excluded": excluded}
+
+
+def _n_bars_bucket_label(val: float) -> str:
+    if not np.isfinite(val):
+        return "unknown"
+    n = int(round(float(val)))
+    if n == 60:
+        return "60"
+    if 1 <= n <= 15:
+        return "1-15"
+    if 16 <= n <= 30:
+        return "16-30"
+    if 31 <= n <= 45:
+        return "31-45"
+    if 46 <= n <= 59:
+        return "46-59"
+    return "unknown"
+
+
+def _map_trades_to_1h_n_bars(
+    trades: pd.DataFrame,
+    df_1h: pd.DataFrame | None,
+    timeframe_minutes: int,
+) -> np.ndarray:
+    n = len(trades)
+    if (
+        n == 0
+        or df_1h is None
+        or len(df_1h) == 0
+        or "time" not in df_1h.columns
+        or "n_bars" not in df_1h.columns
+    ):
+        return np.full(n, np.nan, dtype=np.float64)
+
+    h = df_1h[["time", "n_bars"]].copy()
+    h["time"] = pd.to_datetime(h["time"], utc=True)
+    h = h.sort_values("time").reset_index(drop=True)
+    h["n_bars_eff"] = (
+        h["n_bars"].shift(1).astype(np.float64)
+        if timeframe_minutes == 5
+        else h["n_bars"].astype(np.float64)
+    )
+
+    sig_bars = pd.DataFrame({
+        "bar_time": pd.to_datetime(trades["signal_time"], utc=True) - pd.Timedelta(minutes=timeframe_minutes),
+        "_orig_idx": np.arange(n, dtype=np.int64),
+    }).sort_values("bar_time")
+
+    asof_kwargs: dict[str, Any] = {"direction": "backward"}
+    if timeframe_minutes == 60:
+        asof_kwargs["tolerance"] = pd.Timedelta(0)
+
+    merged = pd.merge_asof(
+        sig_bars,
+        h[["time", "n_bars_eff"]],
+        left_on="bar_time",
+        right_on="time",
+        **asof_kwargs,
+    )
+    out = np.full(n, np.nan, dtype=np.float64)
+    out[merged["_orig_idx"].to_numpy(dtype=np.int64)] = merged["n_bars_eff"].to_numpy(dtype=np.float64)
+    return out
+
+
+def _n_bars_bucket_stats(sub: pd.DataFrame, total_trades: int) -> dict[str, Any]:
+    n = int(len(sub))
+    share = float(n / total_trades) if total_trades > 0 else None
+    if n == 0:
+        return {
+            "n_trades": 0,
+            "share": share,
+            "median": None,
+            "geomean": None,
+            "win_rate": None,
+            "hard_stops": 0,
+            "hard_stop_rate": None,
+        }
+    rets = sub["net_return"].to_numpy(dtype=np.float64, copy=False)
+    gm, _ = _geomean(rets)
+    hard_stops = int(sub["exit_reason"].isin(("stop_loss", "stop_gap")).sum())
+    return {
+        "n_trades": n,
+        "share": share,
+        "median": float(np.median(rets)),
+        "geomean": gm,
+        "win_rate": float(np.mean(rets > 0.0)),
+        "hard_stops": hard_stops,
+        "hard_stop_rate": float(hard_stops / n),
+    }
+
+
+def inspect_1h_n_bars_buckets(
+    results: Mapping[str, InstrumentResult],
+    bars_1h: Mapping[str, pd.DataFrame],
+    *,
+    timeframe_minutes: int = 5,
+) -> dict[str, Any]:
+    """Bucket trades by the 1h bar `n_bars` seen at entry signal time (D4 diagnostic).
+
+    For 5m strategies (`timeframe_minutes=5`), aligns each trade's signal bar
+    (`signal_time - 5m`) to the previous closed 1h bar, matching `compiler`.
+    For 60m strategies (`timeframe_minutes=60`), matches the 1h signal bar itself.
+    """
+    if timeframe_minutes not in (5, 60):
+        raise ValueError(f"Unsupported timeframe_minutes: {timeframe_minutes}")
+
+    frames: list[pd.DataFrame] = []
+    for inst, res in results.items():
+        if res.status != "ok" or res.trades is None or len(res.trades) == 0:
+            continue
+        df = res.trades[["signal_time", "net_return", "exit_reason"]].copy()
+        n_bars_arr = _map_trades_to_1h_n_bars(df, bars_1h.get(inst), timeframe_minutes)
+        df["_bucket"] = [_n_bars_bucket_label(v) for v in n_bars_arr]
+        frames.append(df)
+
+    all_df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(
+        columns=["signal_time", "net_return", "exit_reason", "_bucket"]
+    )
+    total_trades = int(len(all_df))
+
+    buckets = {
+        label: _n_bars_bucket_stats(all_df[all_df["_bucket"] == label], total_trades)
+        for label in N_BARS_BUCKET_ORDER
+    }
+    partial_labels = ("1-15", "16-30", "31-45", "46-59")
+    summary = {
+        "full": buckets["60"],
+        "partial": _n_bars_bucket_stats(all_df[all_df["_bucket"].isin(partial_labels)], total_trades),
+        "unknown": buckets["unknown"],
+    }
+    return {
+        "timeframe_minutes": timeframe_minutes,
+        "total_trades": total_trades,
+        "partial_share": summary["partial"]["share"],
+        "summary": summary,
+        "buckets": buckets,
+    }

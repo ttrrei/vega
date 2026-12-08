@@ -1,4 +1,4 @@
-# Vega 接口定义（v0.2.19）
+# Vega 接口定义（v0.2.20）
 
 > 本文件是**各步骤、各接口、各功能的唯一定义**。规格（做什么）见 `requirements.md`；这里定"怎么接"。
 > 标记：**【定】**＝规格或你已决定；**【建议】**＝我的提议；**【待定】**＝需要你拍板，集中在 §9，每条都带默认建议，回复"按建议"即可。
@@ -449,7 +449,8 @@ coverage(window) -> Coverage
 - 周：每个 `entry_time` 归入其 UTC 周；跨周但在窗口内平仓的交易计开仓周一次；零开仓周显示 0。
 - **排名不在 `evaluate` 里**：`evaluate` 只产出 `rank_key` 与 `pool.complete`。跨 run 的排序是纯函数 `rank_runs(runs) -> {ordered, excluded}`：输入每个 run 的 `RunRef`、`pool`、`risk`、`frozen`、`retired`；**排除** `pool.complete=false`、已冻结、已退役的 run（并给出原因）；其余按 `rank_key` 降序，仍并列按 `RunRef=(direction, track, run_id)` 字典序升序。排行榜（§4.13）与 `top_runs`（§2.11）都用它。`excluded` 保持**输入顺序**；每项 `reasons` 按 `incomplete, frozen, retired` 的固定顺序列出适用的全部原因。
 - `evaluate` 模块里有常量 `G1_MIN_PROFITABLE = 15` 与 `REPORT_VERSION = "2"`（字符串），改指标口径时手动 +1，写入 `RunMeta`。
-- 测试：设计稿的例子——3 周开仓 7/2/9 笔→第 2 周缺口 3；21 个标的中盈利 14 个→`met=false, gap=1`；盈利 15 个→`met=true, gap=0`；盈利 15 个且剔除最强后 20 个中盈利 14 个、中位数与几何平均为正（G1 判原始 21 个，G5 判剔除后，两处分别断言）；剔除最强标的后重算；零交易标的计 0 且不盈利；某标的 `failed`→`pool.complete=false` 且该 run 不进排名；因子为 0（空单价格翻倍）→ `geomean=−1`；因子为负 → `negative_factor` 并使池几何平均为 null；周基准用例——首尾边缘周各 10 根、中间三周 100/100/45 根 → 基准 100、阈值 60、45 的那周为 `thin_quotes`；无 `ok` 周 → G3 `met=null`；最强标的并列取代码字典序最小者。
+- **D4 1h `n_bars` 分桶诊断**：纯函数 `inspect_1h_n_bars_buckets(results, bars_1h, *, timeframe_minutes=5) -> dict` 按每笔交易入场信号所见的 1h bar `n_bars`（5m 策略取上一根已收盘 1h bar，60m 策略取该 1h 信号 bar 本身）分桶为 `1-15`、`16-30`、`31-45`、`46-59`、`60`、`unknown` 并汇总 `summary`（`full`/`partial`/`unknown`）与 `partial_share`，用于检查不足整根的 1h bar 是否污染过滤结论。
+- 测试：设计稿的例子——3 周开仓 7/2/9 笔→第 2 周缺口 3；21 个标的中盈利 14 个→`met=false, gap=1`；盈利 15 个→`met=true, gap=0`；盈利 15 个且剔除最强后 20 个中盈利 14 个、中位数与几何平均为正（G1 判原始 21 个，G5 判剔除后，两处分别断言）；剔除最强标的后重算；G2 23 vs 24 边界与 `failed` 格归零；周分布 `ge5/ge10/ge15` 统计与零开仓周；零交易标的计 0 且不盈利；某标的 `failed`→`pool.complete=false` 且该 run 不进排名；因子为 0（空单价格翻倍）→ `geomean=−1`；因子为负 → `negative_factor` 并使池几何平均为 null；无 `ok` 周 → G3 `met=null`；最强标的并列取代码字典序最小者；D4 `n_bars` 分桶（5m 滞后对齐、缺口与首小时 `unknown`、60m 直匹配、空交易）。
 
 ### 4.9 `runner` ⬜（**编排，不做 I/O 写盘**）
 `run(strategy_text, *, split=RESEARCH, instruments=None, registry, _token=None) -> RunResult{strategy, results, report, meta}`
@@ -562,7 +563,7 @@ L5  cli
 | 切片 | 要实现的接口 | 验收 |
 | :--- | :--- | :--- |
 | **R0 走通骨架** | `data`（1 标的 ingest）、`store`（研究读）、`features.compute_table/build_all`（2 个内置特征）、`schema.parse`、`compiler.compile`（无 `tf:60`）、`engine`、`evaluate`（单标的）、`runner.run`、`runs.write_run` | EUR_USD 一个月 × 1 条手写策略，成交与手算逐笔一致；两个内置特征的前缀不变性测试通过；跳空、结构退出、冲突入场、退出当根重入等边界由 §4.7 的合成 fixture 覆盖 |
-| **R1 全量与评估** | **R1-0** G1=15 与文档同步；**R1-1** 21 标的 `ingest`/`audit`/`pull`；**R1-2** 开放 60m 主周期、`store.coverage` 边界隔离与 `store.list_instruments` 优化（✅）；**R1-3** `evaluate` 全目标与 D4 分桶检查；**R1-4** 内置基础指标库（`EMA/SMA/RSI/ATR/ADX × [6,12,24,60,120]`，25 列）；**R1-5** `store.read_features(..., columns=None)`；**R1-6** 最小 CLI；**R1-7** 1 品种 × 1 月 × 3 策略真实 Bid/Ask 逐笔手算对拍 + 21 标的性能基线（**先于门禁 A**） | 规格 §8 的 1、3、7；报告可复现；`PROGRESS.md` 更新。完成后过**门禁 A**（`probe/a2`：≥11/21 盈利且全池几何平均 > 0） |
+| **R1 全量与评估** | **R1-0** G1=15 与文档同步；**R1-1** 21 标的 `ingest`/`audit`/`pull`；**R1-2** 开放 60m 主周期、`store.coverage` 边界隔离与 `store.list_instruments` 优化（✅）；**R1-3** `evaluate` 全目标与 D4 分桶检查（✅）；**R1-4** 内置基础指标库（`EMA/SMA/RSI/ATR/ADX × [6,12,24,60,120]`，25 列）；**R1-5** `store.read_features(..., columns=None)`；**R1-6** 最小 CLI；**R1-7** 1 品种 × 1 月 × 3 策略真实 Bid/Ask 逐笔手算对拍 + 21 标的性能基线（**先于门禁 A**） | 规格 §8 的 1、3、7；报告可复现；`PROGRESS.md` 更新。完成后过**门禁 A**（`probe/a2`：≥11/21 盈利且全池几何平均 > 0） |
 | **R2 单 Track 手动闭环** | `runs`、`lessons`、`patch.export`（无 `crossover`）、`patch.apply`（简化三态 `applied\|rejected\|failed`，严禁代码字段）；定稿 `prompts/patch_instructions.md` | 规格 §8 的 4（冷启动）、5；完成后过**门禁 B** |
 | **R3 按需特征（前置门禁 C）** | **前置门禁 C** OCI 最小备份/恢复（D17）；独立 AI 工作流生成 `.py` + `features.admit` 沙箱与 AST（含禁 numpy 文件读写）+ `build_all`（`keep_generations=2`） | 临时目录删除恢复一致性演练；规格 §8 的 2 |
 | **R4′ 单 Track 自动 loop** | **前置 P2 探针**；`LLMClient`（先接 Gemini）；单 Track 顺序 `loop.run`；只读排行榜 | P2 通过且带教训优于不带；成本可控 |
@@ -622,6 +623,8 @@ R0 的链路：`data.ingest(EUR_USD) → features.build_all(2 个特征) → run
 ---
 
 ## 10. 变更记录（新的在上）
+
+**v0.2.20（2026-12-08，R1-3 切片同步）**：§4.8/§6 补全 `evaluate` 全目标与周分布 `ge5/ge10/ge15` 边界回归测试，并新增 D4 纯函数诊断 `inspect_1h_n_bars_buckets(results, bars_1h, *, timeframe_minutes=5)`（按 1h `n_bars` 分桶检查 `full` vs `partial` 过滤污染，不改 `Report` 既有字段与 `REPORT_VERSION`）。
 
 **v0.2.19（2026-12-08，R1-2 切片同步）**：§4.9/§6 移除“60m 策略抛 `NotImplementedError`”的旧描述，开放 60m 主周期与 5m+`tf:60` 辅助条件端到端执行（缺 1h 表隔离为 `failed`、`coverage` 仍读 5m 层）；同步 `store.coverage` 拒绝 non-research split 并裁剪窗口至 `[RESEARCH_START, RESEARCH_END)`，以及 `store.list_instruments(RESEARCH)` 基于 `_ingest_manifest.json` / `LIMIT 1` 优化。
 
