@@ -69,8 +69,9 @@ def _env_versions() -> dict[str, str]:
     return versions
 
 
-def _collect_strategy_features(strategy: schema.Strategy) -> tuple[set[str], bool]:
-    names: set[str] = set()
+def _collect_strategy_features(strategy: schema.Strategy) -> tuple[list[str], list[str], bool]:
+    main_names: set[str] = set()
+    aux_1h_names: set[str] = set()
     uses_1h = False
 
     def _walk(node: dict[str, Any] | None) -> None:
@@ -86,16 +87,18 @@ def _collect_strategy_features(strategy: schema.Strategy) -> tuple[set[str], boo
         elif "not" in node:
             _walk(node["not"])
         else:
-            if node.get("tf") == 60:
+            is_aux_1h = node.get("tf") == 60
+            if is_aux_1h:
                 uses_1h = True
+            target = aux_1h_names if is_aux_1h else main_names
             for k in ("feature", "ref"):
                 val = node.get(k)
                 if isinstance(val, str) and val not in schema.PRICE_ALIASES:
-                    names.add(val)
+                    target.add(val)
 
     for branch in (*strategy.entry.values(), *strategy.exit.values()):
         _walk(branch)
-    return names, uses_1h
+    return sorted(main_names), sorted(aux_1h_names), uses_1h
 
 
 def _research_window() -> evaluate.Window:
@@ -136,13 +139,24 @@ def run(
 
     window = _research_window()
     target_universe = list(instruments) if instruments is not None else store.list_instruments(split=sp)
-    used_names, uses_1h = _collect_strategy_features(strategy)
+    main_cols, aux_1h_cols, uses_1h = _collect_strategy_features(strategy)
+    used_names = set(main_cols) | set(aux_1h_cols)
 
     results: dict[str, evaluate.InstrumentResult] = {}
     for inst in target_universe:
         try:
-            feats_main = store.read_features(inst, strategy.timeframe_minutes, split=sp, _token=_token)
-            feats_1h = store.read_features(inst, 60, split=sp, _token=_token) if uses_1h else None
+            feats_main = store.read_features(
+                inst,
+                strategy.timeframe_minutes,
+                split=sp,
+                columns=main_cols,
+                _token=_token,
+            )
+            feats_1h = (
+                store.read_features(inst, 60, split=sp, columns=aux_1h_cols, _token=_token)
+                if uses_1h
+                else None
+            )
             signals = compiler.compile(strategy, feats_main, feats_1h)
 
             mask = (feats_main["time"] >= window.start) & (feats_main["time"] < window.end)

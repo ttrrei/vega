@@ -6,13 +6,13 @@ import hashlib
 import json
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 import pandas as pd
 
 from vega import catalog, config
-from vega.errors import FeaturesBuilding, HoldoutLocked, NoData, PrepLocked
+from vega.errors import FeaturesBuilding, HoldoutLocked, MissingColumns, NoData, PrepLocked
 from vega.evaluate import Coverage, Window
 
 # Version of the data_id digest recipe; bump it when the recipe changes.
@@ -24,6 +24,24 @@ _PREP_TOKEN = object()
 
 RESEARCH_START = pd.Timestamp("2020-01-01T00:00:00Z")
 RESEARCH_END = pd.Timestamp("2026-01-01T00:00:00Z")
+
+_REQUIRED_BASE_COLUMNS: tuple[str, ...] = (
+    "time",
+    "volume",
+    "n_bars",
+    "mid_o",
+    "mid_h",
+    "mid_l",
+    "mid_c",
+    "bid_o",
+    "bid_h",
+    "bid_l",
+    "bid_c",
+    "ask_o",
+    "ask_h",
+    "ask_l",
+    "ask_c",
+)
 
 
 class Split(str, Enum):
@@ -55,16 +73,53 @@ def _tf_dir(layout: config.VegaPaths, tf: int) -> Path:
     raise ValueError(f"Unsupported timeframe: {tf}")
 
 
+def _quote_ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _resolve_projection_columns(columns: Sequence[str] | None) -> list[str] | None:
+    if columns is None:
+        return None
+    selected: list[str] = list(_REQUIRED_BASE_COLUMNS)
+    seen = set(selected)
+    for col in columns:
+        name = str(col)
+        if name not in seen:
+            seen.add(name)
+            selected.append(name)
+    return selected
+
+
+def _build_select_clause(
+    con: Any,
+    describe_target: str,
+    projected: list[str] | None,
+    *,
+    exclude_instrument: bool = False,
+) -> str:
+    if projected is None:
+        return "* EXCLUDE (instrument)" if exclude_instrument else "*"
+    available = {str(row[0]) for row in con.execute(f"DESCRIBE {describe_target}").fetchall()}
+    if exclude_instrument:
+        available.discard("instrument")
+    missing = [col for col in projected if col not in available]
+    if missing:
+        raise MissingColumns(f"Feature table missing columns: {missing}")
+    return ", ".join(_quote_ident(col) for col in projected)
+
+
 def _read_layer_parquet(
     inst: str,
     tf: int,
     split: Split,
     *,
     is_features: bool,
+    columns: Sequence[str] | None = None,
     _token: Any = None,
 ) -> pd.DataFrame:
     _check_split_access(split, _token)
     layout = config.paths()
+    generation_dir: Path | None = None
 
     if is_features:
         # Feature tables are read straight from the published generation, so a
@@ -88,18 +143,28 @@ def _read_layer_parquet(
     if not fpath.is_file():
         raise NoData(f"No data file for {inst} ({tf}m, features={is_features})")
 
+    projected = _resolve_projection_columns(columns)
+
     # Prefer read-only DuckDB catalog view for RESEARCH when catalog exists
     view_name = f"{'features' if is_features else 'ohlcv'}_{'5m' if tf == 5 else '1h'}"
-    if not is_features and split == Split.RESEARCH and layout.catalog.is_file():
+    if split == Split.RESEARCH and layout.catalog.is_file():
         con = catalog.open_catalog(layout.catalog, read_only=True)
         try:
-            exists = con.execute(
-                "SELECT count(*) FROM information_schema.tables WHERE table_name = ?",
+            view_row = con.execute(
+                "SELECT sql FROM duckdb_views() WHERE view_name = ?",
                 [view_name],
-            ).fetchone()[0]
-            if exists:
+            ).fetchone()
+            use_view = view_row is not None
+            if use_view and is_features:
+                assert generation_dir is not None
+                escaped_gen = str(generation_dir).replace("'", "''")
+                use_view = escaped_gen in str(view_row[0] or "")
+            if use_view:
+                select_clause = _build_select_clause(
+                    con, view_name, projected, exclude_instrument=True
+                )
                 df = con.execute(
-                    f"SELECT * EXCLUDE (instrument) FROM {view_name} WHERE instrument = ? ORDER BY time",
+                    f"SELECT {select_clause} FROM {view_name} WHERE instrument = ? ORDER BY time",
                     [inst],
                 ).fetchdf()
                 df["time"] = pd.to_datetime(df["time"], utc=True).astype("datetime64[us, UTC]")
@@ -111,13 +176,17 @@ def _read_layer_parquet(
     con = catalog.open_catalog(":memory:")
     try:
         escaped = str(fpath).replace("'", "''")
+        select_clause = _build_select_clause(con, f"SELECT * FROM read_parquet('{escaped}')", projected)
         params: list[Any] = []
         if split == Split.RESEARCH:
             where = "WHERE time < ?"
             params = [RESEARCH_END.to_pydatetime()]
         else:
             where = ""
-        df = con.execute(f"SELECT * FROM read_parquet('{escaped}') {where} ORDER BY time", params).fetchdf()
+        df = con.execute(
+            f"SELECT {select_clause} FROM read_parquet('{escaped}') {where} ORDER BY time",
+            params,
+        ).fetchdf()
     finally:
         con.close()
     df["time"] = pd.to_datetime(df["time"], utc=True).astype("datetime64[us, UTC]")
@@ -140,10 +209,18 @@ def read_features(
     tf: int,
     split: Split | str = Split.RESEARCH,
     *,
+    columns: Sequence[str] | None = None,
     _token: Any = None,
 ) -> pd.DataFrame:
     """Read feature table for an instrument within the allowed split."""
-    return _read_layer_parquet(inst, tf, _normalize_split(split), is_features=True, _token=_token)
+    return _read_layer_parquet(
+        inst,
+        tf,
+        _normalize_split(split),
+        is_features=True,
+        columns=columns,
+        _token=_token,
+    )
 
 
 def list_instruments(split: Split | str = Split.RESEARCH, *, _token: Any = None) -> list[str]:

@@ -1,4 +1,4 @@
-# Vega 接口定义（v0.2.21）
+# Vega 接口定义（v0.2.22）
 
 > 本文件是**各步骤、各接口、各功能的唯一定义**。规格（做什么）见 `requirements.md`；这里定"怎么接"。
 > 标记：**【定】**＝规格或你已决定；**【建议】**＝我的提议；**【待定】**＝需要你拍板，集中在 §9，每条都带默认建议，回复"按建议"即可。
@@ -365,7 +365,7 @@ list_instruments(split=RESEARCH) -> list[str]           # 以 data/5m/*.parquet 
 manifest(split=RESEARCH) -> {feature_set_id, data_id, state, source_data_id, data:{inst:{rows,first,last}}}   # 只读 `data/_ingest_manifest.json`，**不加载任何行情**；`data` 的 `rows/first/last` 只含研究区间
 coverage(window) -> Coverage
 ```
-- **实现**【建议】：研究读取经 `catalog.open_catalog(read_only=True)` 的视图，时间裁剪由 SQL 下推。`columns` 不为 `None` 时只读取所需特征列及 `time`/必要报价列（视图路径与直读 parquet 路径均需支持）；`columns=None` 保持全列返回。
+- **实现**【建议】：研究读取经 `catalog.open_catalog(read_only=True)` 的视图（特征视图校验其 SQL 指向当前已发布 generation），时间裁剪由 SQL 下推。`columns` 不为 `None` 时只读取 `time` + 必要报价列（`volume`、`n_bars`、`mid_*`、`bid_*`、`ask_*`）+ 请求特征列（去重保序，缺失列抛 `MissingColumns`；视图路径与直读 parquet 路径均需支持）；`columns=None` 保持全列返回。
 - **`RESEARCH`**：只返回 `time < RESEARCH_END` 的行。`manifest`、`list_instruments`、`coverage` 同样只统计研究行，不泄露留出段的行数与首尾时间【评审 F02】。
 - **`HOLDOUT`**：必须带 `holdout.verify` 签发的 `_token`，否则 `HoldoutLocked`。token **绑定冻结清单里的窗口 `[start, end)` 与标的池，单次使用**；读取范围是 `[start − 1 天, end)`，左侧 1 天只为让 1h 滞后与特征预热有值。`runner` 随后把 bars 与 signals **裁到 `[start, end)` 再交给 `simulate`**，所以窗口外的报价不会用于成交或平仓（§4.9）【评审 F01】。
 - **`PREP`**：全期行，仅 `features.build_all` 与 `data.audit` 可用（AST 白名单，§5），读出的内容只落盘或只出诊断，**不返回给研究侧**。**哨兵令牌守卫（D-H3）**：`store` 内部持有一个私有哨兵令牌，只有 `features` 持有；外部调用 `store.read_*(split=PREP)` 一律抛 `PrepLocked`，`runner.run` 拒绝 PREP。全量构建不会把留出信息带进研究特征：特征都是因果的，研究期的取值不受之后行情影响（前缀不变性门禁保证）。
@@ -457,7 +457,7 @@ coverage(window) -> Coverage
 
 流程：
 1. `parse`。读 `_manifest.json`：`state` 必须是 `ready`，否则 `FeaturesBuilding`；记下 `feature_set_id`。
-2. 对每个标的：用**策略自己周期**（`timeframe_minutes`）的 `store.read_features` 作主表；仅当 5m 策略含 `tf:60` 叶子时再读 1h 表 → `compile` → **把 bars 与 signals 裁到 `Window` 的 `[start, end)`** → `simulate` → `InstrumentResult`。任一标的的异常只记入该标的 `failed`。
+2. 对每个标的：用**策略自己周期**（`timeframe_minutes`）的 `store.read_features(..., columns=...)` 按周期投影读取主表（通过 `_collect_strategy_features` 提取主周期所需特征列）；仅当 5m 策略含 `tf:60` 叶子时再投影读取 1h 表所需特征列 → `compile` → **把 bars 与 signals 裁到 `Window` 的 `[start, end)`** → `simulate` → `InstrumentResult`。任一标的的异常只记入该标的 `failed`。
 3. `store.coverage`（始终读 5m 层）→ `evaluate`。
 4. 再读 `_manifest.json`：`state` 与 `feature_set_id` 须与开始时一致，否则 `FeaturesChanged`（不落盘）。
 
@@ -563,7 +563,7 @@ L5  cli
 | 切片 | 要实现的接口 | 验收 |
 | :--- | :--- | :--- |
 | **R0 走通骨架** | `data`（1 标的 ingest）、`store`（研究读）、`features.compute_table/build_all`（2 个内置特征）、`schema.parse`、`compiler.compile`（无 `tf:60`）、`engine`、`evaluate`（单标的）、`runner.run`、`runs.write_run` | EUR_USD 一个月 × 1 条手写策略，成交与手算逐笔一致；两个内置特征的前缀不变性测试通过；跳空、结构退出、冲突入场、退出当根重入等边界由 §4.7 的合成 fixture 覆盖 |
-| **R1 全量与评估** | **R1-0** G1=15 与文档同步；**R1-1** 21 标的 `ingest`/`audit`/`pull`；**R1-2** 开放 60m 主周期、`store.coverage` 边界隔离与 `store.list_instruments` 优化（✅）；**R1-3** `evaluate` 全目标与 D4 分桶检查（✅）；**R1-4** 内置基础指标库（`EMA/SMA/RSI/ATR/ADX × [6,12,24,60,120]`，25 列 ✅）；**R1-5** `store.read_features(..., columns=None)`；**R1-6** 最小 CLI；**R1-7** 1 品种 × 1 月 × 3 策略真实 Bid/Ask 逐笔手算对拍 + 21 标的性能基线（**先于门禁 A**） | 规格 §8 的 1、3、7；报告可复现；`PROGRESS.md` 更新。完成后过**门禁 A**（`probe/a2`：≥11/21 盈利且全池几何平均 > 0） |
+| **R1 全量与评估** | **R1-0** G1=15 与文档同步；**R1-1** 21 标的 `ingest`/`audit`/`pull`；**R1-2** 开放 60m 主周期、`store.coverage` 边界隔离与 `store.list_instruments` 优化（✅）；**R1-3** `evaluate` 全目标与 D4 分桶检查（✅）；**R1-4** 内置基础指标库（`EMA/SMA/RSI/ATR/ADX × [6,12,24,60,120]`，25 列 ✅）；**R1-5** `store.read_features(..., columns=None)`（✅）；**R1-6** 最小 CLI；**R1-7** 1 品种 × 1 月 × 3 策略真实 Bid/Ask 逐笔手算对拍 + 21 标的性能基线（**先于门禁 A**） | 规格 §8 的 1、3、7；报告可复现；`PROGRESS.md` 更新。完成后过**门禁 A**（`probe/a2`：≥11/21 盈利且全池几何平均 > 0） |
 | **R2 单 Track 手动闭环** | `runs`、`lessons`、`patch.export`（无 `crossover`）、`patch.apply`（简化三态 `applied\|rejected\|failed`，严禁代码字段）；定稿 `prompts/patch_instructions.md` | 规格 §8 的 4（冷启动）、5；完成后过**门禁 B** |
 | **R3 按需特征（前置门禁 C）** | **前置门禁 C** OCI 最小备份/恢复（D17）；独立 AI 工作流生成 `.py` + `features.admit` 沙箱与 AST（含禁 numpy 文件读写）+ `build_all`（`keep_generations=2`） | 临时目录删除恢复一致性演练；规格 §8 的 2 |
 | **R4′ 单 Track 自动 loop** | **前置 P2 探针**；`LLMClient`（先接 Gemini）；单 Track 顺序 `loop.run`；只读排行榜 | P2 通过且带教训优于不带；成本可控 |
@@ -623,6 +623,8 @@ R0 的链路：`data.ingest(EUR_USD) → features.build_all(2 个特征) → run
 ---
 
 ## 10. 变更记录（新的在上）
+
+**v0.2.22（2026-12-08，R1-5 切片同步）**：§4.4 明确 `store.read_features(..., columns=None)` 在 DuckDB 视图路径与直读 Parquet 路径均支持列投影（`time` + 必要报价列 + 去重保序请求列，缺失列抛 `MissingColumns`）；§4.9 `runner` 接入按周期列投影（主周期与 `tf:60` 辅助表分别投影）；§6 标为 R1-5 ✅。
 
 **v0.2.21（2026-12-08，R1-4 切片同步）**：`features/builtin_talib.yaml` 补齐 `EMA / SMA / RSI / ATR / ADX × [6, 12, 24, 60, 120]` 共 25 列内置基础指标；§2.3 明确 `price_delta`（如 `atr_*`）同属量纲相关 unit、只许同 unit `ref` 比较且禁止与常量比较（`schema.parse` 同步拦截为 `UnitMismatch`）；§6 标为 R1-4 ✅。
 

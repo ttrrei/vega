@@ -111,9 +111,9 @@ def test_runner_60m_primary_e2e_and_missing_1h_isolation(
     read_calls: list[tuple[str, int]] = []
     orig_read_features = store.read_features
 
-    def _spy_read_features(inst: str, tf: int, split=store.Split.RESEARCH, *, _token=None):
+    def _spy_read_features(inst: str, tf: int, split=store.Split.RESEARCH, *, columns=None, _token=None):
         read_calls.append((inst, tf))
-        return orig_read_features(inst, tf, split=split, _token=_token)
+        return orig_read_features(inst, tf, split=split, columns=columns, _token=_token)
 
     cov_calls: list[int] = []
     orig_coverage = store.coverage
@@ -183,9 +183,9 @@ def test_runner_5m_primary_with_tf60_auxiliary_condition_e2e(
     read_calls: list[tuple[str, int]] = []
     orig_read_features = store.read_features
 
-    def _spy_read_features(inst: str, tf: int, split=store.Split.RESEARCH, *, _token=None):
+    def _spy_read_features(inst: str, tf: int, split=store.Split.RESEARCH, *, columns=None, _token=None):
         read_calls.append((inst, tf))
-        return orig_read_features(inst, tf, split=split, _token=_token)
+        return orig_read_features(inst, tf, split=split, columns=columns, _token=_token)
 
     monkeypatch.setattr(store, "read_features", _spy_read_features)
 
