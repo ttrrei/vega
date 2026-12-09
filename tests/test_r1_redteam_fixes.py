@@ -441,7 +441,9 @@ def test_ingest_cleans_stale_stages_and_no_match_raises_no_data(
 
 
 def test_ingest_publish_failure_invalidates_manifest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("VEGA_HOME", str(tmp_path))
     _write_minimal_config(tmp_path)
@@ -462,6 +464,25 @@ def test_ingest_publish_failure_invalidates_manifest(
     with pytest.raises(OSError, match="injected replace failure"):
         data.ingest(zpath, data_dir=tmp_path)
     assert not layout.ingest_manifest.exists()
+
+    marker_path = layout.data / "_ingest_incomplete.json"
+    marker = json.loads(marker_path.read_text(encoding="utf-8"))
+    assert marker["reason"] == "publish_failed"
+    assert marker["instruments"] == ["EUR_USD"]
+
+    reg = [f for f in features.list_features() if f.name == "ema_12"]
+    with pytest.raises(NoData):
+        features.build_all(instruments=["EUR_USD"], registry=reg)
+
+    capsys.readouterr()
+    assert cli.main(["doctor"]) != 0
+    assert "[FAIL] ingest_manifest:" in capsys.readouterr().out
+
+    monkeypatch.setattr(data.os, "replace", real_replace)
+    data.ingest(zpath, data_dir=tmp_path)
+    assert layout.ingest_manifest.is_file()
+    assert not marker_path.exists()
+    assert features.build_all(instruments=["EUR_USD"], registry=reg)["state"] == "ready"
 
 
 def test_audit_detects_manifest_sha256_mismatch_on_5m(
@@ -536,3 +557,54 @@ def test_cli_run_warns_when_universe_is_not_21(
     out = capsys.readouterr().out
     assert "[WARN]" in out
     assert "21" in out
+
+
+def test_doctor_prints_full_table_when_config_is_invalid(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("VEGA_HOME", str(tmp_path))
+    _write_minimal_config(tmp_path)
+    layout = config.paths(tmp_path)
+    _ensure_dirs(layout)
+    data.ingest(_one_instrument_zip(tmp_path), data_dir=tmp_path)
+
+    cfg = tmp_path / "config.yml"
+    cfg.write_text(
+        f"paths:\n  home: {tmp_path}\nduckdb:\n  threads: 2\n  memory_limit: 1GB\n"
+        "features:\n  keep_generations: 3\n",
+        encoding="utf-8",
+    )
+
+    assert cli.main(["doctor"]) != 0
+    out = capsys.readouterr().out
+    assert "[FAIL] config:" in out
+    assert "[FAIL] data_audit:" in out
+    for name in (
+        "python", "talib", "duckdb_timezone", "config", "oci.data_par_url",
+        "ingest_manifest", "features", "data_audit", "incomplete_runs",
+        "stale_locks", "aborted_holdouts",
+    ):
+        assert name in out
+
+
+def test_ingest_empty_instrument_filter_raises_no_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VEGA_HOME", str(tmp_path))
+    _write_minimal_config(tmp_path)
+    with pytest.raises(NoData):
+        data.ingest(_one_instrument_zip(tmp_path), data_dir=tmp_path, instruments=[])
+
+
+def test_config_rejects_keep_generations_three(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.yml"
+    cfg.write_text(
+        "paths:\n  home: ~/.vega\nduckdb:\n  threads: 2\n  memory_limit: 1GB\n"
+        "features:\n  keep_generations: 3\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(VegaError) as exc_info:
+        config.load(cfg)
+    assert exc_info.value.code == "ConfigInvalid"

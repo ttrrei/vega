@@ -22,6 +22,7 @@ from vega.errors import (
     BuildBusy,
     DuplicateFeature,
     MissingColumns,
+    NoData,
     PartialBuild,
     VegaError,
 )
@@ -214,6 +215,14 @@ def build_all(
     fset_id = compute_feature_set_id(reg)
 
     all_insts = sorted(set(store.list_instruments(split=store.Split.PREP, _token=_PREP_TOKEN)))
+    if (layout.data / "_ingest_incomplete.json").is_file():
+        raise NoData("Ingest is incomplete; re-run `vega data ingest` with the complete zip")
+    unmanifested = sorted(set(all_insts) - set(store.ingest_manifest(layout).get("instruments", {})))
+    if unmanifested:
+        raise NoData(
+            f"Instruments without an ingest manifest: {unmanifested}; "
+            "re-run `vega data ingest` with the complete zip"
+        )
     if instruments is None:
         target_insts = all_insts
     else:

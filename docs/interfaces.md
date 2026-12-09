@@ -320,9 +320,11 @@ oci:
   backup_par_url: ...           # 秘密，可写 PAR（2040 过期），供 D17 备份/恢复
 paths: { home: ~/.vega }
 duckdb: { threads: 12, memory_limit: 24GB }
-features: { keep_generations: 2 }   # 默认保留 2 个 generation，可配置为 1
+features: { keep_generations: 2 }   # 仅允许 1 或 2（默认 2）
 llm: { provider: gemini, api_key: ... }   # R4′ 单 Track loop 使用，秘密不进仓库/日志
 ```
+- `duckdb.memory_limit` 格式：`^\s*\d+(\.\d+)?\s*(B|KB|MB|GB|TB|KiB|MiB|GiB|TiB)\s*$`（不区分大小写，允许数值与单位间空白），非法值在 `config.load()` 即报 `ConfigInvalid`。`open_catalog` 未显式传 `threads`/`memory_limit` 时从配置读取；无 `config.yml` 时回退 `12` / `"24GB"`。
+- `features.keep_generations` 仅允许整数 `1` 或 `2`：`1` 只保留当前 generation，`2` 保留当前与上一个；其它值在 `config.load()` 报 `ConfigInvalid`。
 - 仓库里只有 `config/config_example.yml`；内置 / TA-Lib 特征索引与代码放仓库内，自定义特征代码（`alpha/*.py`、`features/custom_*.yaml`）、策略/运行产出与原始行情放在仓库外的 `VEGA_HOME` 下（供 OCI PAR 备份），可本地重算的特征 Parquet 缓存不上 OCI 也不进仓库（§0.1）。
 - **目录布局以代码为准**：每个路径在 `config.py` 里集中定义一次，文档不维护目录树或文件清单（规格 §2.1 只写存储约束）。本文件里用到的路径有：`runs/`（§4.10）、`lessons/`（§4.11）、`exports/` 与 `patches/<direction>/<track>/`（§4.12）、`holdout/`（§4.14）。
 - **联网代码启动时 `truststore.inject_into_ssl()`**【定】。日志、异常里的 URL 必须打码【定】。
@@ -344,15 +346,15 @@ llm: { provider: gemini, api_key: ... }   # R4′ 单 Track loop 使用，秘密
 | `clean_1m` | ⬜ | `(df) -> (df, CleanStats)` `[纯]` | 丢 `is_complete=False`；丢 `ask<bid`（o/h/l/c 各列）；按 `time` 去重保留首条；升序；返回各类丢弃数；同时丢价格非有限或 ≤0 的行（`bid_*`、`ask_*`、`mid_*` 十二个价格列都检查）并计入 `bad_price`（当作无报价，保留为缺口）；**并丢 OHLC 自相矛盾的行**（`mid`/`bid`/`ask` 三组各自要求 `h ≥ max(o, c)`、`l ≤ min(o, c)`、`h ≥ l`），计入 `bad_ohlc`（D-H5）；`is_complete` 只接受 `bool`、不区分大小写的 `"true"/"false"`、`"1"/"0"`、`1/0`，`NaN` 视为不完整，其他值抛 `CorruptRow`；`volume` 为 `NaN`/inf 抛 `CorruptRow`（R0-H A1）|
 | `aggregate` | ⬜ | `(df_1m, tf_minutes) -> Bars` `[纯]` | UTC floor；三套价格各自 first/max/min/last；`volume` 求和；`n_bars` 计数；**不补缺口** |
 | `pull` | ⬜ | `(cfg, dest_dir) -> Path` | 经 PAR 下载 zip；**幂等**（已存在、大小一致且 zip 目录可读则跳过）；下载后做完整性检查；403/404 报"PAR 可能已过期"。**首版不做断点续传**（`Range` 需要对象版本一致性协议，数据刷新频繁时再做）|
-| `ingest` | ⬜ | `(zip_path, data_dir, instruments=None) -> list[IngestReport]` | 逐个 CSV 流式读（不整体解压）→ `clean_1m` → 写 `data/1m/<inst>.parquet` → `aggregate` 写 5m/1h。**逐标的**防 OOM。发布时**原子写** `data/_ingest_manifest.json`：每个标的记 5m 层的 `rows`、**研究区间**的 `first/last`、5m parquet 的 `sha256`（D-H2）|
-| `audit` | ⬜ | `(inst) -> AuditReport{ok, reasons, ...}` | 起止、行数、丢弃数、缺口分布、点差分位、零成交占比。**`ok=false` 的硬条件**：必需列缺失、价格非有限或 ≤0、`ask<bid`、时间重复、21 个标的缺任一层、首尾未覆盖研究窗口。这是 `doctor` 的数据体检项（Gate A，**人工门**），不由 `runner` 强制；2020–2025 数据已由作者验证完整 |
+| `ingest` | ⬜ | `(zip_path, data_dir, instruments=None) -> list[IngestReport]` | 逐个 CSV 流式读（不整体解压）→ `clean_1m` → 写 `data/1m/<inst>.parquet` → `aggregate` 写 5m/1h。**逐标的**防 OOM。发布时**原子写** `data/_ingest_manifest.json`：每个标的记 5m 层的 `rows`、**研究区间**的 `first/last`、5m parquet 的 `sha256`（D-H2）。发布失败删除 manifest 并写 `data/_ingest_incomplete.json`（`reason=publish_failed` 与受影响标的），成功发布清理该标记；传入非 `None` 的 `instruments` 但零匹配抛 `NoData`（含空列表）|
+| `audit` | ⬜ | `(inst) -> AuditReport{ok, reasons, ...}` | 起止、行数、丢弃数、缺口分布、点差分位、零成交占比。**`ok=false` 的硬条件**：必需列缺失、价格非有限或 ≤0、`ask<bid`、时间重复、21 个标的缺任一层、首尾未覆盖研究窗口、`manifest_mismatch:5m`（manifest 中 5m sha256 与磁盘文件字节摘要不一致）。这是 `doctor` 的数据体检项（Gate A，**人工门**），不由 `runner` 强制；2020–2025 数据已由作者验证完整 |
 | `oanda` | ⬜ | （规格 §3 的 `vega data oanda`，辅助功能）| 按标的与 UTC 时间窗补拉 M1 报价，原子写 `.tmp` 后走 `clean_1m` → `aggregate`。**不在 R0–R5 范围**，需要时再定义接口，不新增契约 |
 
 `IngestReport`＝`{instrument, rows_in, rows_out, dropped:{incomplete,crossed,duplicate,bad_price,bad_ohlc}, first, last}`。错误：`MissingColumns`、`PARExpired`、`CorruptRow`。
 测试：10 根 1m→5m 的各列手算；缺一根 `n_bars=4`；跨周末不补行；`ask<bid` 与坏价被丢并计数。
 
 ### 4.3 `catalog` ⬜
-`open_catalog(path=":memory:", read_only=False, threads=12, memory_limit="24GB") -> Connection`：**强制** `SET TimeZone='UTC'`；寻优期一律 `read_only=True`；特征重建期间由 `loop` 暂停所有 Track 后才读写打开【定，规格 §6.2】。
+`open_catalog(path=":memory:", read_only=False, threads=None, memory_limit=None) -> Connection`：未显式传资源参数时从 `config.load()` 读取 `duckdb.threads`/`duckdb.memory_limit`，无 `config.yml` 回退 `12` / `"24GB"`；**强制** `SET TimeZone='UTC'`；寻优期一律 `read_only=True`；特征重建期间由 `loop` 暂停所有 Track 后才读写打开【定，规格 §6.2】。
 `refresh_views(con, layout, research_end)` ⬜：为 `data/{5m,1h}`、`data/features/{5m,1h}` 建视图 `ohlcv_5m/1h`、`features_5m/1h`（跨标的即席分析与 `export` 用）。**视图定义里带 `WHERE time < RESEARCH_END`，只含研究行**；留出行不进任何视图，只经 `store` 持证读取【评审 F02】。
 
 ### 4.4 `store` ⬜（**数据唯一读口**）
@@ -378,7 +380,7 @@ coverage(window) -> Coverage
 | :--- | :-: | :--- | :--- |
 | `registry` | ⬜ | `list_features() -> list[FeatureSpec]` | 分别读取仓库内内置特征索引与 `VEGA_HOME` 下自定义特征索引（`features/*.yaml`，自定义特征源码 `alpha/*.py` 存仓库外供 OCI 备份，见 §0.1）。`FeatureSpec{name, source(talib\|python\|builtin), timeframe(5\|60\|both), kind(value\|bool), unit, warmup_bars, enabled, description}`；重名即抛 `DuplicateFeature` |
 | `compute_table` | ⬜ | `(bars, registry, tf) -> Features` `[纯]` | 逐特征计算，透传报价列；只喂 `mid_*`、`volume` |
-| `build_all` | ⬜ | `(tfs=(5,60), instruments=None) -> BuildReport` | 全量重算、逐标的，读全期行情（`split=PREP`，持哨兵令牌）。**发布协议（D-H1，generation 指针）**：独占创建 `features.lock`（已存在 → `BuildBusy`）→ 新建 `data/features/generations/<id>/` 并在其中写完全部 5m/1h 结果与该 generation 的 `_manifest.json`（字段 `generation_id`、`source_data_id`、`feature_set_id`、`state`）→ **原子切换** `data/features/current.json` 指针 → 刷新 DuckDB 视图 → 清理更早的 generation。**只允许全量构建**：标的集合不等于数据中全部标的时抛 `PartialBuild`。**切换成功后**保留份数由 `features.keep_generations` 控制（**已定默认 `2`**，含 `current` 与上一个 generation，可配为 `1`），更早的删除（视图刷新前上一个 generation 必须仍可读）。**切换失败**（例如写指针时 `OSError`）：`current.json` 仍指向旧 generation，读者继续读到旧内容，**不抛 `FeaturesBuilding`** |
+| `build_all` | ⬜ | `(tfs=(5,60), instruments=None) -> BuildReport` | 全量重算、逐标的，读全期行情（`split=PREP`，持哨兵令牌）。取锁前若 `data/_ingest_incomplete.json` 存在，或存在未进入 `_ingest_manifest.json` 的标的，抛 `NoData`（提示先用完整 zip 重新 `vega data ingest`）。**发布协议（D-H1，generation 指针）**：独占创建 `features.lock`（已存在 → `BuildBusy`）→ 新建 `data/features/generations/<id>/` 并在其中写完全部 5m/1h 结果与该 generation 的 `_manifest.json`（字段 `generation_id`、`source_data_id`、`feature_set_id`、`state`）→ **原子切换** `data/features/current.json` 指针 → 刷新 DuckDB 视图 → 清理更早的 generation。**只允许全量构建**：标的集合不等于数据中全部标的时抛 `PartialBuild`。**切换成功后**保留份数由 `features.keep_generations` 控制（**已定默认 `2`**，含 `current` 与上一个 generation，可取 `1` 或 `2`），更早的删除（视图刷新前上一个 generation 必须仍可读）。**切换失败**（例如写指针时 `OSError`）：`current.json` 仍指向旧 generation，读者继续读到旧内容，**不抛 `FeaturesBuilding`** |
 | `compute` | ⬜ | 自定义特征入口 `def compute(o,h,l,c,v) -> ndarray` | 签名固定【定】 |
 | `admit` | ⬜ | `(feature_src, spec) -> AdmitReport` | 独立 AI 工作流生成 `alpha/<name>.py` 与特征元数据后调用：①AST 扫描（只许 numpy/talib/math，**并禁 `numpy` 文件读写函数如 `save`/`load`/`savetxt`/`loadtxt`/`fromfile`/`tofile`/`memmap`**，禁文件/网络/系统/动态执行）；②**前缀不变性**：从研究集取 2 个不同标的、各 2000 根，对切点 {500, 1000, 1500, 1999} 各比较 `f_full[:k]` 与 `f(前 k 根)`，逐元素 `rtol=1e-9, atol=1e-12, equal_nan=True`；③子进程沙箱（干净 `env`、临时空工作目录、禁网、限时限内存）、长度一致、非全 NaN、**非常数**（预热后 `nanstd>0`；`bool` 特征预热后须出现两种取值）、**`warmup_bars` 之后全部有限**（借自 Lyra F2）。任一不过即抛 `AdmitRejected`（写明哪一道、什么原因），**不写盘**；通过后写入 `VEGA_HOME/alpha/` 与 `VEGA_HOME/features/custom_*.yaml` 并触发 `build_all`。②是有限样本检验，不是证明（只在输入更长时才走非因果分支的特征可能漏过），这是门禁的已知局限【评审 F07】 |
 
@@ -623,6 +625,8 @@ R0 的链路：`data.ingest(EUR_USD) → features.build_all(2 个特征) → run
 ---
 
 ## 10. 变更记录（新的在上）
+
+**v0.2.25（2026-12-09，R1 红队加固收尾）**：§3 补充 `duckdb.memory_limit` 格式校验、`open_catalog` 配置透传/无配置回退与 `features.keep_generations ∈ {1, 2}`；§4.2 `ingest` 发布失败标记 `_ingest_incomplete.json` 与零匹配（含空列表）抛 `NoData`，`audit` 增加 `manifest_mismatch:5m` 硬条件；§4.3 `open_catalog` 资源参数改为 `None` 默认；§4.5 `build_all` 在 manifest 缺失/不完整时拒绝重建；`doctor` 增加 `ingest_manifest` 检查并在坏配置下仍打印完整检查表。
 
 **v0.2.24（2026-12-08，R1-7 切片同步）**：完成 21 品种真实 25 列特征建库（`71.39s`、`2.6G`）、`vega doctor` 全绿体检、21 标的完整研究窗口 `runner.run()` 基线（`93.232s`、峰值 RSS `544.01 MiB`）与 D4 `n_bars` 分桶检查；完成 `EUR_USD` 2020-03 单月真实 Bid/Ask × 3 条风格策略逐笔对拍（293 + 54 + 7 笔 100% 一致）并固化离线 golden test `tests/test_r1_p1_golden.py`；§6 标为 R1-7 ✅。
 

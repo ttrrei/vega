@@ -161,7 +161,11 @@ def _cmd_doctor() -> int:
             con.close()
         checks.append(("duckdb_timezone", tz == "UTC", tz))
     except Exception as exc:
-        checks.append(("duckdb_timezone", False, type(exc).__name__))
+        checks.append((
+            "duckdb_timezone",
+            False,
+            f"[{getattr(exc, 'code', type(exc).__name__)}] {exc}",
+        ))
 
     cfg_path = layout.root / "config.yml"
     par_ok = False
@@ -183,12 +187,22 @@ def _cmd_doctor() -> int:
         f"{'configured' if par_ok else 'missing'} (backup_par_url={backup_par_status})",
     ))
 
+    has_manifest = layout.ingest_manifest.is_file()
+    has_5m = layout.data_5m.is_dir() and bool(any(layout.data_5m.glob("*.parquet")))
+    if (layout.data / "_ingest_incomplete.json").is_file() or (has_5m and not has_manifest):
+        checks.append(("ingest_manifest", False, "incomplete ingest: re-run `vega data ingest`"))
+    else:
+        checks.append(("ingest_manifest", True, "ok" if has_manifest else "no data"))
+
     feat_ok, feat_msg = _check_feature_layers(layout)
     checks.append(("features", feat_ok, feat_msg))
 
-    audit_rep = data.audit()
-    audit_msg = "ok" if audit_rep.ok else f"failed ({len(audit_rep.reasons)} issue(s): {audit_rep.reasons[:3]})"
-    checks.append(("data_audit", audit_rep.ok, audit_msg))
+    try:
+        audit_rep = data.audit()
+        audit_msg = "ok" if audit_rep.ok else f"failed ({len(audit_rep.reasons)} issue(s): {audit_rep.reasons[:3]})"
+        checks.append(("data_audit", audit_rep.ok, audit_msg))
+    except Exception as exc:
+        checks.append(("data_audit", False, f"[{getattr(exc, 'code', type(exc).__name__)}] {exc}"))
 
     incomplete = _find_incomplete_runs(layout.runs)
     checks.append(("incomplete_runs", not incomplete, "none" if not incomplete else f"{incomplete}"))

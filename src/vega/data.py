@@ -341,7 +341,7 @@ def ingest(
                     "last": last_ts,
                 })
 
-        if target_set and not staged_files:
+        if target_set is not None and not staged_files:
             raise NoData(f"No matching instruments in zip: {sorted(target_set)}")
 
         try:
@@ -352,7 +352,17 @@ def ingest(
             _publish_ingest_manifest(layout, ingest_summary)
         except BaseException:
             layout.ingest_manifest.unlink(missing_ok=True)
+            (layout.data / "_ingest_incomplete.json").write_text(
+                json.dumps(
+                    {"reason": "publish_failed", "instruments": sorted(ingest_summary)},
+                    indent=2,
+                    sort_keys=True,
+                ),
+                encoding="utf-8",
+            )
             raise
+        else:
+            (layout.data / "_ingest_incomplete.json").unlink(missing_ok=True)
     finally:
         shutil.rmtree(stage_root, ignore_errors=True)
 

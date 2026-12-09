@@ -1,4 +1,4 @@
-# PROGRESS — 当前切片：R1（R1-7 已完成并实测通过，待确认后提交并过门禁 A / 进 R2）
+# PROGRESS — 当前切片：R1 红队加固收尾完成，待过门禁 A 并进入 Step 2 宽表
 
 ## 已完成项
 - **R0 基线**：`config`/`errors`、`engine.simulate`、`schema.parse`、`compiler.compile`、`evaluate`、`data`/`catalog`/`store`、`features`、`runner`/`runs`、`tests/test_imports.py`（`42 passed`）— commit `e235a80`
@@ -11,9 +11,11 @@
 - **R1-5 读特征列投影**：`store.read_features(..., *, columns=None, _token=None)` 在 DuckDB 视图路径与直读 Parquet 路径均支持列投影（`time` + 必要报价列 + 去重保序请求特征列，缺失列抛 `MissingColumns`）；`runner._collect_strategy_features` 按主周期与 `tf:60` 分别提取所需列传入 `read_features`；新增投影与全列逐字节一致回归测试；同步 `docs/interfaces.md` v0.2.22（`85 passed`）— `f5e61cf`
 - **R1-6 最小 CLI 薄壳**：新增 `src/vega/cli.py` 与 `src/vega/__main__.py`（并在 `pyproject.toml` 注册 `[project.scripts] vega = "vega.cli:main"`），支持 `init`、`doctor`（Python 3.12 / TA-Lib / DuckDB UTC / `oci.data_par_url` 有无脱敏报告 / 特征层完整性 / `data.audit` / 未完成 run / 残留锁 / aborted holdout，不检查 `applying` 补丁）、`data pull|ingest|audit`、`features build`、`run [--save <direction>/<track>]`；新增 `tests/test_r1_cli.py`；同步 `docs/interfaces.md` v0.2.23（`89 passed`）— `39d5ac1`
 - **R1-7 真实数据验收与 P1 逐笔对拍**：完成 21 品种 × 25 列真实特征建库（`71.39s`、`2.6G`）与 `vega doctor` 全绿体检；完成全 21 标的完整研究窗口 `runner.run()` 基线与 D4 `n_bars` 分桶统计；完成 `EUR_USD` 2020-03 单月真实 Bid/Ask × 3 条风格策略逐笔对拍（`293 + 54 + 7 = 354` 笔与独立参考实现 100% 一致，含多空、`structure_exit`、2% `stop_loss` 与退出当根重入），固化离线 golden test `tests/test_r1_p1_golden.py` + `tests/fixtures/p1_golden_slices.json`；同步 `docs/interfaces.md` v0.2.24（`93 passed`）— `a5ba8b3`
+- **R1 红队加固（五项轻量加固）**：坏 YAML 异常上下文彻底隔离、`duckdb.memory_limit` 格式校验、`features.keep_generations` 配置挂载与 DuckDB 透传、ingest 发布保护/孤儿清理/零匹配报错/audit sha256 校验、损坏 run 容错、非 21 标的告警；先红后绿补 9 项回归（`111 passed`）— commit `fa76e26`
+- **R1 红队加固收尾（P1-1/P1-2 + 契约 v0.2.25）**：发布失败写 `data/_ingest_incomplete.json` 且成功发布清理；`build_all` 在标记存在或未入 manifest 时抛 `NoData`（含 `instruments=[]`）；`doctor` 增加 `ingest_manifest` 检查、坏配置下仍打印完整检查表；`features.keep_generations ∈ {1, 2}`；新增 3 项回归（`114 passed`）— 本次提交 `fix(r1): block rebuild on incomplete ingest, isolate doctor audit, sync docs v0.2.25`
 
 ## 验证状态
-- `.venv/bin/python -m pytest -v`：**93 passed in 38.49s**（0 warnings）
+- `.venv/bin/python -m pytest -q`：**114 passed in 31.49s**（0 warnings）；`.venv/bin/vega doctor`：全 11 项 `[OK]`（含新增 `ingest_manifest`）
 - 真实数据与性能基线（`~/.vega` 21 品种 2020–2025，48,588,451 行 1m → 9,934,223 行 5m / 833,913 行 1h）：
   - `data.pull` + `data.ingest`（167.1s）+ `data.audit()`（58.2s），21/21 全部 `ok: True`、`dropped=0`；
   - `vega features build`（25 列 × 5m/1h，generation `g0001`，`feature_set_id=97d0bff86a29`）：耗时 **`71.39s`**，磁盘占用 **`2.6G`**（单 generation）；`vega doctor` 全项 `[OK]`；
@@ -25,4 +27,4 @@
 - `REPORT_VERSION` 在 R1-0 由 `"1"` 升为 `"2"`（因 G1 门槛从 11 调整为 15 改变了 `Report.goals[0]` 与 `goals_all_met`；已与用户确认）
 
 ## 下一步待做
-1. 确认提交 R1-7 后，过 **门禁 A（A2 探针 `probe/a2`）** 并推进 **R2（手动单 Track 闭环：`runs`、`lessons`、`patch.export`/`apply`、`prompts/patch_instructions.md`）**。
+1. 过 **门禁 A（A2 探针 `probe/a2`）**，进入 **Step 2 宽表**；R2 手动单 Track 闭环（`runs`、`lessons`、`patch.export`/`apply`、`prompts/patch_instructions.md`）随后推进。

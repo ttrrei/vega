@@ -189,8 +189,12 @@ def load(path: Path | str | None = None) -> Config:
     if not isinstance(features_cfg, dict):
         raise VegaError("Config 'features' must be a mapping", code="ConfigInvalid")
     keep_generations = features_cfg.get("keep_generations", 2)
-    if isinstance(keep_generations, bool) or not isinstance(keep_generations, int) or keep_generations < 1:
-        raise VegaError("Config 'features.keep_generations' must be an integer >= 1", code="ConfigInvalid")
+    if (
+        isinstance(keep_generations, bool)
+        or not isinstance(keep_generations, int)
+        or keep_generations not in (1, 2)
+    ):
+        raise VegaError("Config 'features.keep_generations' must be 1 or 2", code="ConfigInvalid")
 
     oci_cfg = raw.get("oci") or {}
     if not isinstance(oci_cfg, dict):
