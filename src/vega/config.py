@@ -146,7 +146,9 @@ def load(path: Path | str | None = None) -> Config:
     try:
         raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
-        raise VegaError(f"Invalid YAML in config: {exc}", code="ConfigInvalid") from exc
+        mark = getattr(exc, "problem_mark", None)
+        loc = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
+        raise VegaError(f"Invalid YAML in config{loc}", code="ConfigInvalid") from None
 
     if not isinstance(raw, dict):
         raise VegaError("Config root must be a mapping", code="ConfigInvalid")

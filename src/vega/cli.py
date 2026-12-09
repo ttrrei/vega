@@ -81,7 +81,7 @@ def _find_incomplete_runs(runs_root: Path) -> list[str]:
                 continue
             for run_dir in sorted(track_path.iterdir()):
                 if run_dir.is_dir() and runs.RUN_ID_RE.match(run_dir.name):
-                    if not (run_dir / "metrics.json").is_file():
+                    if runs._load_completed_run(run_dir) is None:
                         incomplete.append(f"{dir_path.name}/{track_path.name}/{run_dir.name}")
     return incomplete
 

@@ -83,15 +83,20 @@ def _load_completed_run(run_dir: Path) -> dict[str, Any] | None:
     metrics_file = run_dir / "metrics.json"
     if not metrics_file.is_file():
         return None
-    data = json.loads(metrics_file.read_text(encoding="utf-8"))
-    return {
-        "run_id": run_dir.name,
-        "path": run_dir,
-        "meta": data["meta"],
-        "report": data["report"],
-        "frozen": (run_dir / "FROZEN").is_file(),
-        "retired": (run_dir / "RETIRED").is_file(),
-    }
+    try:
+        data = json.loads(metrics_file.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or "meta" not in data or "report" not in data:
+            return None
+        return {
+            "run_id": run_dir.name,
+            "path": run_dir,
+            "meta": data["meta"],
+            "report": data["report"],
+            "frozen": (run_dir / "FROZEN").is_file(),
+            "retired": (run_dir / "RETIRED").is_file(),
+        }
+    except (json.JSONDecodeError, KeyError, TypeError, OSError):
+        return None
 
 
 def read_run(direction: str, track: str, run_id: str) -> dict[str, Any]:
@@ -149,7 +154,7 @@ def count_runs(direction: str | None = None, track: str | None = None) -> int:
         )
 
     return sum(
-        count_runs(d.name)
+        count_runs(d.name, track)
         for d in sorted(runs_root.iterdir())
         if d.is_dir()
     )

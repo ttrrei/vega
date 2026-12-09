@@ -287,7 +287,7 @@ def evaluate(
         else:
             geomean_of_geomeans, _ = _geomean(pool_geomeans)
 
-    complete = (n_failed == 0) and (n_invalid == 0)
+    complete = (n_universe > 0) and (n_failed == 0) and (n_invalid == 0)
     pool = {
         "n_universe": n_universe,
         "n_ok": n_ok,
@@ -345,7 +345,7 @@ def evaluate(
         "met": profitable_count >= G1_MIN_PROFITABLE,
         "gap": max(0, G1_MIN_PROFITABLE - profitable_count),
     }
-    if not years:
+    if not years or n_universe == 0:
         g2 = {
             "id": "G2",
             "description": "Instrument-year coverage",

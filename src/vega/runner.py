@@ -193,7 +193,7 @@ def run(
     m_end = store.manifest(split=sp)
     if m_end.get("state") != "ready" or m_end.get("feature_set_id") != m_start.get("feature_set_id"):
         raise FeaturesChanged("Features changed or started rebuilding during run")
-    if m_end.get("source_data_id") != m_end.get("data_id"):
+    if m_end.get("source_data_id") != m_end.get("data_id") or m_end.get("data_id") != m_start.get("data_id"):
         raise FeaturesStale("Data changed during run: features no longer match the data snapshot")
 
     reg_map = {s.name: s for s in reg}

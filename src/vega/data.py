@@ -275,52 +275,74 @@ def ingest(
     else:
         layout = config.VegaPaths(root=Path(data_dir))
 
+    import os
+    import shutil
+    import tempfile
+
     target_set = set(instruments) if instruments is not None else None
     reports: list[dict[str, Any]] = []
     ingest_summary: dict[str, Any] = {}
 
-    with zipfile.ZipFile(zpath, "r") as zf:
-        csv_members = sorted(
-            name for name in zf.namelist() if name.lower().endswith(".csv") and not name.endswith("/")
-        )
-        for member in csv_members:
-            inst = Path(member).stem
-            if target_set is not None and inst not in target_set:
-                continue
+    layout.data.mkdir(parents=True, exist_ok=True)
+    stage_root = Path(tempfile.mkdtemp(prefix=".ingest_stage_", dir=layout.data))
+    staged_files: list[tuple[Path, Path]] = []
+    try:
+        with zipfile.ZipFile(zpath, "r") as zf:
+            csv_members = sorted(
+                name for name in zf.namelist() if name.lower().endswith(".csv") and not name.endswith("/")
+            )
+            for member in csv_members:
+                inst = Path(member).stem
+                if target_set is not None and inst not in target_set:
+                    continue
 
-            with zf.open(member, "r") as f:
-                raw_df = pd.read_csv(f)
+                with zf.open(member, "r") as f:
+                    raw_df = pd.read_csv(f)
 
-            cleaned, stats = clean_1m(raw_df)
-            bars_5m = aggregate(cleaned, 5)
-            bars_1h = aggregate(cleaned, 60)
+                cleaned, stats = clean_1m(raw_df)
+                bars_5m = aggregate(cleaned, 5)
+                bars_1h = aggregate(cleaned, 60)
 
-            _atomic_write_parquet(cleaned, layout.data_1m / f"{inst}.parquet")
-            _atomic_write_parquet(bars_5m, layout.data_5m / f"{inst}.parquet")
-            _atomic_write_parquet(bars_1h, layout.data_1h / f"{inst}.parquet")
+                s_1m = stage_root / "1m" / f"{inst}.parquet"
+                s_5m = stage_root / "5m" / f"{inst}.parquet"
+                s_1h = stage_root / "1h" / f"{inst}.parquet"
+                _atomic_write_parquet(cleaned, s_1m)
+                _atomic_write_parquet(bars_5m, s_5m)
+                _atomic_write_parquet(bars_1h, s_1h)
+                staged_files.extend([
+                    (s_1m, layout.data_1m / f"{inst}.parquet"),
+                    (s_5m, layout.data_5m / f"{inst}.parquet"),
+                    (s_1h, layout.data_1h / f"{inst}.parquet"),
+                ])
 
-            rows_research, first_research, last_research = _research_bar_summary(bars_5m)
-            digest = hashlib.sha256((layout.data_5m / f"{inst}.parquet").read_bytes()).hexdigest()
-            ingest_summary[inst] = {
-                "rows": rows_research,
-                "first": first_research,
-                "last": last_research,
-                "sha256": digest,
-                "dropped": stats.dropped,
-            }
+                rows_research, first_research, last_research = _research_bar_summary(bars_5m)
+                digest = hashlib.sha256(s_5m.read_bytes()).hexdigest()
+                ingest_summary[inst] = {
+                    "rows": rows_research,
+                    "first": first_research,
+                    "last": last_research,
+                    "sha256": digest,
+                    "dropped": stats.dropped,
+                }
 
-            first_ts = cleaned["time"].iloc[0].strftime("%Y-%m-%dT%H:%M:%SZ") if len(cleaned) > 0 else None
-            last_ts = cleaned["time"].iloc[-1].strftime("%Y-%m-%dT%H:%M:%SZ") if len(cleaned) > 0 else None
-            reports.append({
-                "instrument": inst,
-                "rows_in": stats.rows_in,
-                "rows_out": stats.rows_out,
-                "dropped": stats.dropped,
-                "first": first_ts,
-                "last": last_ts,
-            })
+                first_ts = cleaned["time"].iloc[0].strftime("%Y-%m-%dT%H:%M:%SZ") if len(cleaned) > 0 else None
+                last_ts = cleaned["time"].iloc[-1].strftime("%Y-%m-%dT%H:%M:%SZ") if len(cleaned) > 0 else None
+                reports.append({
+                    "instrument": inst,
+                    "rows_in": stats.rows_in,
+                    "rows_out": stats.rows_out,
+                    "dropped": stats.dropped,
+                    "first": first_ts,
+                    "last": last_ts,
+                })
 
-    _publish_ingest_manifest(layout, ingest_summary)
+        for src_p, dst_p in staged_files:
+            dst_p.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(src_p, dst_p)
+
+        _publish_ingest_manifest(layout, ingest_summary)
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
 
     con = catalog.open_catalog(layout.catalog, read_only=False)
     try:
