@@ -8,16 +8,33 @@ from pathlib import Path
 import duckdb
 
 from vega import config
+from vega.errors import VegaError
+
+
+def _resolve_limits(threads: int | None, memory_limit: str | None) -> tuple[int, str]:
+    if threads is None or memory_limit is None:
+        try:
+            cfg = config.load()
+        except VegaError as exc:
+            if exc.code != "ConfigMissing":
+                raise
+            cfg = None
+        if threads is None:
+            threads = cfg.duckdb_threads if cfg is not None else 12
+        if memory_limit is None:
+            memory_limit = cfg.duckdb_memory_limit if cfg is not None else "24GB"
+    return threads, memory_limit
 
 
 def open_catalog(
     path: str | Path = ":memory:",
     *,
     read_only: bool = False,
-    threads: int = 12,
-    memory_limit: str = "24GB",
+    threads: int | None = None,
+    memory_limit: str | None = None,
 ) -> duckdb.DuckDBPyConnection:
     """Open a DuckDB connection with UTC timezone and configured resource limits."""
+    threads, memory_limit = _resolve_limits(threads, memory_limit)
     target = str(path)
     if target != ":memory:" and not read_only:
         Path(target).parent.mkdir(parents=True, exist_ok=True)

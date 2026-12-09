@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
@@ -10,6 +11,11 @@ from urllib.parse import urlparse
 import yaml
 
 from vega.errors import RealHomeInTests, VegaError
+
+_MEMORY_LIMIT_RE = re.compile(
+    r"^\s*\d+(?:\.\d+)?\s*(?:KiB|MiB|GiB|TiB|KB|MB|GB|TB|B)\s*$",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -94,13 +100,16 @@ class Config:
     home_dir: Path
     duckdb_threads: int = 12
     duckdb_memory_limit: str = "24GB"
+    features_keep_generations: int = 2
     oci_data_par_url: str | None = field(default=None, repr=False)
 
     def __repr__(self) -> str:
         par = redact_url(self.oci_data_par_url) if self.oci_data_par_url else None
         return (
             f"Config(home_dir={self.home_dir!r}, duckdb_threads={self.duckdb_threads!r}, "
-            f"duckdb_memory_limit={self.duckdb_memory_limit!r}, oci_data_par_url={par!r})"
+            f"duckdb_memory_limit={self.duckdb_memory_limit!r}, "
+            f"features_keep_generations={self.features_keep_generations!r}, "
+            f"oci_data_par_url={par!r})"
         )
 
 
@@ -143,12 +152,19 @@ def load(path: Path | str | None = None) -> Config:
     if not cfg_path.is_file():
         raise VegaError(f"Config file not found: {cfg_path}", code="ConfigMissing")
 
+    yaml_error_loc: str | None = None
     try:
         raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
-        loc = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
-        raise VegaError(f"Invalid YAML in config{loc}", code="ConfigInvalid") from None
+        yaml_error_loc = (
+            f" at line {mark.line + 1}, column {mark.column + 1}"
+            if mark is not None
+            else ""
+        )
+        del mark
+    if yaml_error_loc is not None:
+        raise VegaError(f"Invalid YAML in config{yaml_error_loc}", code="ConfigInvalid") from None
 
     if not isinstance(raw, dict):
         raise VegaError("Config root must be a mapping", code="ConfigInvalid")
@@ -166,8 +182,15 @@ def load(path: Path | str | None = None) -> Config:
     memory_limit = duckdb_cfg.get("memory_limit", "24GB")
     if isinstance(threads, bool) or not isinstance(threads, int) or threads <= 0:
         raise VegaError("Config 'duckdb.threads' must be a positive integer", code="ConfigInvalid")
-    if not isinstance(memory_limit, str) or not memory_limit.strip():
-        raise VegaError("Config 'duckdb.memory_limit' must be a non-empty string", code="ConfigInvalid")
+    if not isinstance(memory_limit, str) or not _MEMORY_LIMIT_RE.fullmatch(memory_limit):
+        raise VegaError("Config 'duckdb.memory_limit' has an invalid format", code="ConfigInvalid")
+
+    features_cfg = raw.get("features") or {}
+    if not isinstance(features_cfg, dict):
+        raise VegaError("Config 'features' must be a mapping", code="ConfigInvalid")
+    keep_generations = features_cfg.get("keep_generations", 2)
+    if isinstance(keep_generations, bool) or not isinstance(keep_generations, int) or keep_generations < 1:
+        raise VegaError("Config 'features.keep_generations' must be an integer >= 1", code="ConfigInvalid")
 
     oci_cfg = raw.get("oci") or {}
     if not isinstance(oci_cfg, dict):
@@ -181,5 +204,6 @@ def load(path: Path | str | None = None) -> Config:
         home_dir=resolved_home,
         duckdb_threads=threads,
         duckdb_memory_limit=memory_limit,
+        features_keep_generations=keep_generations,
         oci_data_par_url=par_url.strip() if isinstance(par_url, str) else None,
     )

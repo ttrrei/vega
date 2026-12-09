@@ -23,6 +23,7 @@ from vega.errors import (
     DuplicateFeature,
     MissingColumns,
     PartialBuild,
+    VegaError,
 )
 from vega.schema import FeatureSpec
 from vega.store import _PREP_TOKEN
@@ -189,6 +190,15 @@ def _cleanup_generations(layout: config.VegaPaths, keep: set[str]) -> None:
             shutil.rmtree(child, ignore_errors=True)
 
 
+def _keep_generations() -> int:
+    try:
+        return config.load().features_keep_generations
+    except VegaError as exc:
+        if exc.code == "ConfigMissing":
+            return 2
+        raise
+
+
 def build_all(
     tfs: Sequence[int] = (5, 60),
     instruments: Sequence[str] | None = None,
@@ -263,7 +273,7 @@ def build_all(
             con.close()
 
         keep = {generation_id}
-        if previous_generation_id:
+        if _keep_generations() >= 2 and previous_generation_id:
             keep.add(previous_generation_id)
         _cleanup_generations(layout, keep)
 

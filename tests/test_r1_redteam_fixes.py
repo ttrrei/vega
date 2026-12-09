@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -10,8 +11,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from vega import cli, config, data, evaluate, runner, runs, store
-from vega.errors import FeaturesStale, UnknownRun, VegaError
+from vega import catalog, cli, config, data, evaluate, features, runner, runs, store
+from vega.errors import FeaturesStale, NoData, UnknownRun, VegaError
 
 
 def _write_minimal_config(home: Path, extra: str = "") -> Path:
@@ -317,3 +318,221 @@ def test_evaluate_median_vs_mean_and_cross_year_entry_time_attribution() -> None
     assert np.isclose(inst["median"], 0.01)
     assert inst["geomean"] < 0
     assert inst["profitable"] is False
+
+
+def _one_instrument_zip(tmp_path: Path) -> Path:
+    zpath = tmp_path / "one.zip"
+    times = pd.date_range("2020-01-06 00:00:00Z", periods=120, freq="1min")
+    mid = 1.1000 + 0.00001 * np.arange(len(times))
+    df = pd.DataFrame({
+        "instrument": "EUR_USD",
+        "is_complete": True,
+        "time": times.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "volume": 10,
+        "mid_o": mid - 0.0001, "mid_h": mid + 0.0003, "mid_l": mid - 0.0003, "mid_c": mid,
+        "bid_o": mid - 0.0002, "bid_h": mid + 0.0002, "bid_l": mid - 0.0004, "bid_c": mid - 0.0001,
+        "ask_o": mid, "ask_h": mid + 0.0004, "ask_l": mid - 0.0002, "ask_c": mid + 0.0001,
+    })
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr("EUR_USD.csv", df.to_csv(index=False))
+    return zpath
+
+
+def test_bad_yaml_vega_error_has_clean_context_and_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VEGA_HOME", str(tmp_path))
+    secret = "https://objectstorage.example.com/p/PAR_SECRET_DO_NOT_LEAK/n/ns/b/bk/o/file.zip"
+    cfg = tmp_path / "config.yml"
+    cfg.write_text(
+        f"""paths:
+  home: {tmp_path}
+duckdb:
+  threads: 2
+  memory_limit: 1GB
+oci:
+  data_par_url: "{secret}
+""",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(VegaError) as exc_info:
+        config.load(cfg)
+    err = exc_info.value
+    assert err.code == "ConfigInvalid"
+    assert err.__context__ is None
+    assert err.__cause__ is None
+    for text in (str(err), str(err.__context__), str(err.__cause__)):
+        assert "PAR_SECRET_DO_NOT_LEAK" not in text
+
+
+def test_config_rejects_invalid_memory_limit_and_keep_generations(tmp_path: Path) -> None:
+    for extra in ("  memory_limit: 1foo\n", "  keep_generations: 0\n", "  keep_generations: 1.5\n"):
+        if "keep_generations" in extra:
+            body = (
+                "paths:\n  home: ~/.vega\nduckdb:\n  threads: 2\n  memory_limit: 1GB\n"
+                f"features:\n{extra}"
+            )
+        else:
+            body = "paths:\n  home: ~/.vega\nduckdb:\n  threads: 2\n" + extra
+        cfg = tmp_path / "config.yml"
+        cfg.write_text(body, encoding="utf-8")
+        with pytest.raises(VegaError) as exc_info:
+            config.load(cfg)
+        assert exc_info.value.code == "ConfigInvalid"
+
+
+def test_config_duckdb_settings_reach_open_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VEGA_HOME", str(tmp_path))
+    cfg = tmp_path / "config.yml"
+    cfg.write_text(
+        f"paths:\n  home: {tmp_path}\nduckdb:\n  threads: 3\n  memory_limit: 128MiB\n"
+        "features:\n  keep_generations: 2\n",
+        encoding="utf-8",
+    )
+    con = catalog.open_catalog()
+    try:
+        assert str(con.execute("SELECT current_setting('threads')").fetchone()[0]) == "3"
+        assert str(con.execute("SELECT current_setting('memory_limit')").fetchone()[0]) == "128.0 MiB"
+    finally:
+        con.close()
+
+
+def test_keep_generations_one_keeps_only_current(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VEGA_HOME", str(tmp_path))
+    _write_minimal_config(tmp_path, "features:\n  keep_generations: 1\n")
+    layout = config.paths(tmp_path)
+    _ensure_dirs(layout)
+    data.ingest(_one_instrument_zip(tmp_path), data_dir=tmp_path)
+
+    reg = [f for f in features.list_features() if f.name == "ema_12"]
+    first = features.build_all(instruments=["EUR_USD"], registry=reg)
+    second = features.build_all(instruments=["EUR_USD"], registry=reg)
+    assert first["generation_id"] != second["generation_id"]
+    kept = [p.name for p in layout.features_generations.iterdir() if p.is_dir()]
+    assert kept == [second["generation_id"]]
+
+
+def test_ingest_cleans_stale_stages_and_no_match_raises_no_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VEGA_HOME", str(tmp_path))
+    _write_minimal_config(tmp_path)
+    layout = config.paths(tmp_path)
+    _ensure_dirs(layout)
+    stale_a = layout.data / ".ingest_stage_old_a"
+    stale_b = layout.data / ".ingest_stage_old_b"
+    stale_a.mkdir()
+    stale_b.mkdir()
+    (stale_a / "junk.txt").write_text("stale", encoding="utf-8")
+
+    zpath = _one_instrument_zip(tmp_path)
+    assert data.ingest(zpath, data_dir=tmp_path)
+    assert not stale_a.exists()
+    assert not stale_b.exists()
+    assert list(layout.data.glob(".ingest_stage_*")) == []
+
+    with pytest.raises(NoData):
+        data.ingest(zpath, data_dir=tmp_path, instruments=["NO_SUCH_INSTRUMENT"])
+
+
+def test_ingest_publish_failure_invalidates_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VEGA_HOME", str(tmp_path))
+    _write_minimal_config(tmp_path)
+    layout = config.paths(tmp_path)
+    _ensure_dirs(layout)
+    zpath = _one_instrument_zip(tmp_path)
+    data.ingest(zpath, data_dir=tmp_path)
+    assert layout.ingest_manifest.is_file()
+
+    real_replace = os.replace
+
+    def _flaky_replace(src: Path | str, dst: Path | str) -> None:
+        if Path(dst) == layout.data_5m / "EUR_USD.parquet":
+            raise OSError("injected replace failure")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(data.os, "replace", _flaky_replace)
+    with pytest.raises(OSError, match="injected replace failure"):
+        data.ingest(zpath, data_dir=tmp_path)
+    assert not layout.ingest_manifest.exists()
+
+
+def test_audit_detects_manifest_sha256_mismatch_on_5m(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VEGA_HOME", str(tmp_path))
+    _write_minimal_config(tmp_path)
+    layout = config.paths(tmp_path)
+    _ensure_dirs(layout)
+    data.ingest(_one_instrument_zip(tmp_path), data_dir=tmp_path)
+
+    p_5m = layout.data_5m / "EUR_USD.parquet"
+    df_5m = pd.read_parquet(p_5m)
+    df_5m.loc[0, "n_bars"] = 99
+    df_5m.to_parquet(p_5m, index=False)
+
+    rep = data.audit("EUR_USD", data_dir=tmp_path)
+    assert rep.ok is False
+    assert "manifest_mismatch:5m" in rep.reasons
+
+
+def test_corrupt_utf8_and_meta_shapes_do_not_crash_runs_or_doctor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VEGA_HOME", str(tmp_path))
+    _write_minimal_config(tmp_path)
+    layout = config.paths(tmp_path)
+    _ensure_dirs(layout)
+
+    base = layout.runs / "long" / "t1"
+    bad_metrics = {
+        "r0001": b'{"meta": {}, "report": "\xff\xfe"}',
+        "r0002": b'{"meta": "not-a-dict", "report": {}}',
+        "r0003": b'{"meta": null, "report": {}}',
+    }
+    for run_id, payload in bad_metrics.items():
+        run_dir = base / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "metrics.json").write_bytes(payload)
+
+    assert runs.list_runs("long", "t1") == []
+    assert runs.count_runs("long", "t1") == 0
+    incomplete = cli._find_incomplete_runs(layout.runs)
+    assert sorted(incomplete) == [f"long/t1/{rid}" for rid in bad_metrics]
+
+    assert cli.main(["doctor"]) != 0
+
+
+def test_cli_run_warns_when_universe_is_not_21(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("VEGA_HOME", str(tmp_path))
+    _write_minimal_config(tmp_path)
+    strat = tmp_path / "strategy.yaml"
+    strat.write_text("name: s\n", encoding="utf-8")
+
+    report = {
+        "pool": {
+            "n_universe": 3,
+            "n_ok": 3,
+            "n_failed": 0,
+            "profitable_count": 1,
+            "geomean_of_geomeans": 0.01,
+            "median_of_medians": 0.01,
+        },
+        "goals_all_met": False,
+    }
+    fake_res = SimpleNamespace(strategy=SimpleNamespace(name="s"), report=report)
+    monkeypatch.setattr(runner, "run", lambda text: fake_res)
+
+    assert cli.main(["run", str(strat)]) == 0
+    out = capsys.readouterr().out
+    assert "[WARN]" in out
+    assert "21" in out

@@ -85,7 +85,9 @@ def _load_completed_run(run_dir: Path) -> dict[str, Any] | None:
         return None
     try:
         data = json.loads(metrics_file.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or "meta" not in data or "report" not in data:
+        if not isinstance(data, dict):
+            return None
+        if not isinstance(data.get("meta"), dict) or not isinstance(data.get("report"), dict):
             return None
         return {
             "run_id": run_dir.name,
@@ -95,7 +97,7 @@ def _load_completed_run(run_dir: Path) -> dict[str, Any] | None:
             "frozen": (run_dir / "FROZEN").is_file(),
             "retired": (run_dir / "RETIRED").is_file(),
         }
-    except (json.JSONDecodeError, KeyError, TypeError, OSError):
+    except (ValueError, KeyError, TypeError, OSError, RecursionError):
         return None
 
 

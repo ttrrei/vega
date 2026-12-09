@@ -284,6 +284,11 @@ def ingest(
     ingest_summary: dict[str, Any] = {}
 
     layout.data.mkdir(parents=True, exist_ok=True)
+    for stale_stage in layout.data.glob(".ingest_stage_*"):
+        if stale_stage.is_dir():
+            shutil.rmtree(stale_stage, ignore_errors=True)
+        else:
+            stale_stage.unlink(missing_ok=True)
     stage_root = Path(tempfile.mkdtemp(prefix=".ingest_stage_", dir=layout.data))
     staged_files: list[tuple[Path, Path]] = []
     try:
@@ -336,11 +341,18 @@ def ingest(
                     "last": last_ts,
                 })
 
-        for src_p, dst_p in staged_files:
-            dst_p.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(src_p, dst_p)
+        if target_set and not staged_files:
+            raise NoData(f"No matching instruments in zip: {sorted(target_set)}")
 
-        _publish_ingest_manifest(layout, ingest_summary)
+        try:
+            for src_p, dst_p in staged_files:
+                dst_p.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(src_p, dst_p)
+
+            _publish_ingest_manifest(layout, ingest_summary)
+        except BaseException:
+            layout.ingest_manifest.unlink(missing_ok=True)
+            raise
     finally:
         shutil.rmtree(stage_root, ignore_errors=True)
 
@@ -601,6 +613,13 @@ def _audit_single(inst: str, layout: config.VegaPaths, *, use_store_prep: bool) 
     inst_entry = manifest_summary.get("instruments", {}).get(inst)
     if isinstance(inst_entry, dict) and isinstance(inst_entry.get("dropped"), dict):
         dropped = {str(k): int(v) for k, v in inst_entry["dropped"].items()}
+    if isinstance(inst_entry, dict):
+        expected_sha256 = inst_entry.get("sha256")
+        disk_5m = layout.data_5m / f"{inst}.parquet"
+        if isinstance(expected_sha256, str) and expected_sha256 and disk_5m.is_file():
+            actual_sha256 = hashlib.sha256(disk_5m.read_bytes()).hexdigest()
+            if actual_sha256 != expected_sha256:
+                reasons.append("manifest_mismatch:5m")
 
     return AuditReport(
         ok=(len(reasons) == 0),
