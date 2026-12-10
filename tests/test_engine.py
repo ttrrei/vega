@@ -232,6 +232,45 @@ def test_engine_max_adverse_structure_exit_with_drawdown_then_recovery() -> None
     assert row["bars_held"] == 2
 
 
+def test_engine_does_not_box_a_timestamp_per_bar(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The matching loop must not index the bar clock once per bar (S1)."""
+    rows = [
+        {"bid_o": 99.8, "bid_l": 99.5, "ask_o": 100.0, "ask_h": 100.2},
+        {"bid_o": 99.9, "bid_l": 99.6, "ask_o": 100.1, "ask_h": 100.3},
+    ] * 1000
+    bars = _make_bars(rows)
+    sigs = _make_signals(len(bars), entry_long=[0, 1000], exit_long=[10, 1010])
+
+    original_getitem = pd.Index.__getitem__
+    calls = {"n": 0}
+
+    def _counting_getitem(self, key):
+        calls["n"] += 1
+        return original_getitem(self, key)
+
+    monkeypatch.setattr(pd.Index, "__getitem__", _counting_getitem)
+    trades = simulate(bars, sigs, "EUR_USD", Rules())
+    monkeypatch.undo()
+
+    assert len(trades) == 2
+    # Clock boxing must scale with the number of recorded trades, not with bars.
+    assert calls["n"] <= 4 * len(trades) + 50
+
+
+def test_engine_timestamps_keep_source_bar_clock() -> None:
+    """Trade timestamps must stay exactly on the source bar grid (S1)."""
+    bars = _make_bars([
+        {"bid_o": 99.8, "bid_l": 99.5, "ask_o": 100.0, "ask_h": 100.2},
+        {"bid_o": 99.8, "bid_l": 99.5, "ask_o": 100.0, "ask_h": 100.2},
+        {"bid_o": 100.5, "bid_l": 100.4, "ask_o": 100.7, "ask_h": 100.8},
+    ])
+    trades = simulate(bars, _make_signals(3, entry_long=[0], exit_long=[1]), "EUR_USD", Rules())
+    row = trades.iloc[0]
+    assert row["entry_time"] == bars["time"].iloc[1]
+    assert row["exit_time"] == bars["time"].iloc[2]
+    assert row["signal_time"] == bars["time"].iloc[1]
+
+
 def test_engine_input_validation_and_determinism() -> None:
     valid_bars = _make_bars([
         {"bid_o": 99.8, "bid_l": 99.5, "ask_o": 100.0, "ask_h": 100.2},

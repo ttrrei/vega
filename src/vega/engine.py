@@ -17,6 +17,8 @@ from vega.errors import (
 
 REQUIRED_QUOTE_COLUMNS = ("bid_o", "bid_l", "ask_o", "ask_h")
 ENGINE_VERSION = "1"
+#: Nanoseconds per unit of the bar clock (pandas DatetimeIndex resolutions).
+_TIME_UNIT_NS = {"s": 1_000_000_000, "ms": 1_000_000, "us": 1_000, "ns": 1}
 TRADES_COLUMNS = [
     "instrument",
     "side",
@@ -68,7 +70,9 @@ def _empty_trades() -> pd.DataFrame:
     })
 
 
-def _validate_inputs(bars: pd.DataFrame, signals: Signals) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, pd.DatetimeIndex]:
+def _validate_inputs(
+    bars: pd.DataFrame, signals: Signals
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, str]:
     missing = [c for c in ("time", *REQUIRED_QUOTE_COLUMNS) if c not in bars.columns]
     if missing:
         raise MissingQuoteColumns(f"Missing required quote columns: {missing}")
@@ -87,12 +91,15 @@ def _validate_inputs(bars: pd.DataFrame, signals: Signals) -> tuple[np.ndarray, 
     if times.isna().any():
         raise UnsortedBars("Bars contain NaT timestamps")
 
-    times_ns = pd.DatetimeIndex(times).asi8
+    times_index = pd.DatetimeIndex(times)
+    if times_index.unit not in _TIME_UNIT_NS:
+        times_index = times_index.as_unit("ns")
+    times_i8 = times_index.asi8
     if n > 1:
-        diffs = np.diff(times_ns)
+        diffs = np.diff(times_i8)
         if np.any(diffs < 0):
             raise UnsortedBars("Bars time column must be strictly ascending")
-        if np.any(diffs == 0) or len(np.unique(times_ns)) != n:
+        if np.any(diffs == 0) or len(np.unique(times_i8)) != n:
             raise DuplicateTime("Bars time column contains duplicate timestamps")
 
     bid_o = bars["bid_o"].to_numpy(dtype=np.float64, copy=False)
@@ -104,12 +111,12 @@ def _validate_inputs(bars: pd.DataFrame, signals: Signals) -> tuple[np.ndarray, 
         if not np.isfinite(arr).all() or np.any(arr <= 0.0):
             raise BadPrice(f"Non-finite or non-positive price in {col_name}")
 
-    return bid_o, bid_l, ask_o, ask_h, pd.DatetimeIndex(times)
+    return bid_o, bid_l, ask_o, ask_h, np.asarray(times_i8, dtype=np.int64), times_index.unit
 
 
 def simulate(bars: pd.DataFrame, signals: Signals, instrument: str, rules: Rules = Rules()) -> pd.DataFrame:
     """Simulate Bid/Ask trade execution for a single instrument."""
-    bid_o, bid_l, ask_o, ask_h, times = _validate_inputs(bars, signals)
+    bid_o, bid_l, ask_o, ask_h, times_i8, time_unit = _validate_inputs(bars, signals)
     n = len(bars)
     if n == 0:
         return _empty_trades()
@@ -118,23 +125,27 @@ def simulate(bars: pd.DataFrame, signals: Signals, instrument: str, rules: Rules
     entry_short = np.asarray(signals.entry_short, dtype=bool)
     exit_long = np.asarray(signals.exit_long, dtype=bool)
     exit_short = np.asarray(signals.exit_short, dtype=bool)
-    tf_delta = pd.Timedelta(minutes=signals.timeframe_minutes)
+    tf_delta = int(pd.Timedelta(minutes=signals.timeframe_minutes).value) // _TIME_UNIT_NS[time_unit]
+
+    def _ts(value_i8: int) -> pd.Timestamp:
+        """Rebuild a UTC Timestamp from the raw integer clock (only on record)."""
+        return pd.Timestamp(value_i8, unit=time_unit, tz="UTC")
 
     records: list[dict[str, object]] = []
     pending_entry: str | None = None
-    pending_signal_time: pd.Timestamp | None = None
+    pending_signal_time: int | None = None
     pending_exit = False
 
     in_pos = False
     side = ""
-    signal_time: pd.Timestamp | None = None
-    entry_time: pd.Timestamp | None = None
+    signal_time: int | None = None
+    entry_time: int | None = None
     entry_price = 0.0
     stop_price = 0.0
     worst_quote = 0.0
     bars_held = 0
 
-    def _close_trade(exit_t: pd.Timestamp, exit_px: float, reason: str) -> None:
+    def _close_trade(exit_i8: int, exit_px: float, reason: str) -> None:
         nonlocal in_pos, pending_exit
         if side == "long":
             net_ret = exit_px / entry_price - 1.0
@@ -148,10 +159,10 @@ def simulate(bars: pd.DataFrame, signals: Signals, instrument: str, rules: Rules
         records.append({
             "instrument": instrument,
             "side": side,
-            "signal_time": signal_time,
-            "entry_time": entry_time,
+            "signal_time": _ts(signal_time),
+            "entry_time": _ts(entry_time),
             "entry_price": entry_price,
-            "exit_time": exit_t,
+            "exit_time": _ts(exit_i8),
             "exit_price": exit_px,
             "exit_reason": reason,
             "net_return": net_ret,
@@ -162,7 +173,7 @@ def simulate(bars: pd.DataFrame, signals: Signals, instrument: str, rules: Rules
         pending_exit = False
 
     for i in range(n):
-        bar_time = times[i]
+        bar_time = int(times_i8[i])
 
         # 1. Execute queued entry at bar open when flat
         if not in_pos and pending_entry is not None:
