@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from enum import Enum
 from pathlib import Path
 from typing import Any, Sequence
@@ -75,6 +76,18 @@ def _tf_dir(layout: config.VegaPaths, tf: int) -> Path:
 
 def _quote_ident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
+
+
+def _view_reads_exactly(view_sql: str, expected_glob: str) -> bool:
+    """True when a view reads exactly the expected parquet glob path.
+
+    A substring test would accept a view over a neighbouring generation
+    (``g0004`` vs ``g00040``); the path must match token for token.
+    """
+    match = re.search(r"read_parquet\(\s*'([^']*)'", view_sql)
+    if match is None:
+        return False
+    return match.group(1) == expected_glob
 
 
 def _resolve_projection_columns(columns: Sequence[str] | None) -> list[str] | None:
@@ -161,8 +174,10 @@ def _read_layer_parquet(
             use_view = view_row is not None
             if use_view and is_features:
                 assert generation_dir is not None
-                escaped_gen = str(generation_dir).replace("'", "''")
-                use_view = escaped_gen in str(view_row[0] or "")
+                expected_glob = str(
+                    generation_dir / ("5m" if tf == 5 else "1h") / "*.parquet"
+                )
+                use_view = _view_reads_exactly(str(view_row[0] or ""), expected_glob)
             if use_view:
                 select_clause = _build_select_clause(
                     con, view_name, projected, exclude_instrument=True

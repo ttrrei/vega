@@ -328,3 +328,17 @@ def test_store_coverage_even_median_zero_baseline_and_zero_quote_weeks() -> None
         "2024-02-12": "thin_quotes",
         "2024-02-19": "ok",
     }
+
+
+def test_feature_view_path_must_match_exactly() -> None:
+    """The catalog view must point at the published generation, exactly (S6)."""
+    sql = (
+        "SELECT * FROM read_parquet('/vega/data/features/generations/g0004/5m/*.parquet', "
+        "filename=true)"
+    )
+    assert store._view_reads_exactly(sql, "/vega/data/features/generations/g0004/5m/*.parquet")
+    # A longer generation id that merely contains the published one must not match.
+    assert not store._view_reads_exactly(sql, "/vega/data/features/generations/g00040/5m/*.parquet")
+    # Nor may the other timeframe.
+    assert not store._view_reads_exactly(sql, "/vega/data/features/generations/g0004/1h/*.parquet")
+    assert not store._view_reads_exactly("SELECT 1", "/vega/x/*.parquet")

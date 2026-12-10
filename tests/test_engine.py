@@ -7,6 +7,7 @@ import pytest
 from vega.engine import TRADES_COLUMNS, Rules, Signals, simulate
 from vega.errors import (
     BadPrice,
+    BadSignal,
     DuplicateTime,
     LengthMismatch,
     MissingQuoteColumns,
@@ -314,3 +315,19 @@ def test_engine_input_validation_and_determinism() -> None:
     t1 = simulate(valid_bars, sigs, "EUR_USD", Rules())
     t2 = simulate(valid_bars, sigs, "EUR_USD", Rules())
     pd.testing.assert_frame_equal(t1, t2)
+
+
+def test_engine_rejects_non_boolean_signal_arrays() -> None:
+    """Non-boolean signals must fail fast: ``bool(NaN)`` is True (S3)."""
+    bars = _make_bars([
+        {"bid_o": 99.8, "bid_l": 99.5, "ask_o": 100.0, "ask_h": 100.2},
+        {"bid_o": 99.8, "bid_l": 99.5, "ask_o": 100.0, "ask_h": 100.2},
+    ])
+    sigs = Signals(
+        entry_long=np.array([1.0, np.nan]),
+        entry_short=np.zeros(2, dtype=bool),
+        exit_long=np.zeros(2, dtype=bool),
+        exit_short=np.zeros(2, dtype=bool),
+    )
+    with pytest.raises(BadSignal):
+        simulate(bars, sigs, "EUR_USD", Rules())

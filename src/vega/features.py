@@ -36,17 +36,6 @@ from vega.store import _PREP_TOKEN
 
 _MEMINFO_PATH = Path("/proc/meminfo")
 
-_OUTPUT_HINTS = {
-    "upper": ("upper",),
-    "mid": ("middle", "mid"),
-    "lower": ("lower",),
-    "line": ("macd",),
-    "signal": ("signal",),
-    "hist": ("hist",),
-    "k": ("slowk",),
-    "d": ("slowd",),
-}
-
 
 def _load_yaml_specs(folder: Path) -> list[FeatureSpec]:
     if not folder.is_dir():
@@ -280,17 +269,39 @@ def _eval_special_feature(
     return impl(output, params, o, h, l, c, v)
 
 
+#: Exact TA-Lib output names behind the aliases used by the built-in YAML.
+#: Aliases are resolved, never guessed: an unknown alias must fail loudly.
+OUTPUT_ALIASES: dict[str, dict[str, str]] = {
+    "BBANDS": {"upper": "upperband", "mid": "middleband", "lower": "lowerband"},
+    "MACD": {"line": "macd", "signal": "macdsignal", "hist": "macdhist"},
+    "STOCH": {"k": "slowk", "d": "slowd"},
+}
+
+
 def _select_abstract_output(
-    func: abstract.Function, outputs: Sequence[np.ndarray], alias: str, spec_name: str
+    func: abstract.Function,
+    outputs: Sequence[np.ndarray],
+    alias: str,
+    spec_name: str,
+    func_name: str,
 ) -> np.ndarray:
+    """Pick one TA-Lib output by exact name."""
+    names = [str(name).lower() for name in func.output_names]
+    requested = alias.strip().lower()
+    if requested:
+        canonical = OUTPUT_ALIASES.get(func_name, {}).get(requested, requested)
+        if canonical in names:
+            return np.asarray(outputs[names.index(canonical)], dtype=np.float64)
+        raise ValueError(
+            f"Unsupported talib output '{alias}' for {spec_name} "
+            f"(available: {', '.join(names)})"
+        )
     if len(outputs) == 1:
         return np.asarray(outputs[0], dtype=np.float64)
-    hints = _OUTPUT_HINTS.get(alias)
-    if hints is not None:
-        for index, name in enumerate(func.output_names):
-            if any(hint in str(name).lower() for hint in hints):
-                return np.asarray(outputs[index], dtype=np.float64)
-    raise ValueError(f"Unsupported talib output '{alias}' for {spec_name}")
+    raise ValueError(
+        f"talib function '{func_name}' has multiple outputs; an explicit output alias is "
+        f"required for {spec_name} (available: {', '.join(names)})"
+    )
 
 
 def _eval_talib_feature(
@@ -325,13 +336,13 @@ def _eval_talib_feature(
     outputs = raw if isinstance(raw, (tuple, list)) else (raw,)
 
     if func_name == "BBANDS" and output in ("width", "pctb"):
-        upper = _select_abstract_output(func, outputs, "upper", spec.name)
-        mid = _select_abstract_output(func, outputs, "mid", spec.name)
-        lower = _select_abstract_output(func, outputs, "lower", spec.name)
+        upper = _select_abstract_output(func, outputs, "upper", spec.name, func_name)
+        mid = _select_abstract_output(func, outputs, "mid", spec.name, func_name)
+        lower = _select_abstract_output(func, outputs, "lower", spec.name, func_name)
         if output == "width":
             return _safe_ratio(upper - lower, mid)
         return _safe_ratio(c - lower, upper - lower, default=0.5)
-    return _select_abstract_output(func, outputs, output, spec.name)
+    return _select_abstract_output(func, outputs, output, spec.name, func_name)
 
 
 def compute_table(

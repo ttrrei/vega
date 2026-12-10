@@ -611,3 +611,58 @@ def test_build_all_worker_failure_rolls_back_in_multiprocess(
     assert (config.paths().features_generations / rep["generation_id"] / "5m" / "EUR_USD.parquet").read_bytes() == old_bytes
     assert not (config.paths().features_generations / "g0002").exists()
     assert not config.paths().features_lock.exists()
+
+
+def test_abstract_dispatcher_rejects_unknown_output_alias() -> None:
+    """A wrong `output` alias must fail loudly, not silently take output 0 (S2)."""
+    bars = _make_bars_df(200)
+
+    single = schema.FeatureSpec(
+        name="rsi_alias_bad",
+        source="talib",
+        timeframe="both",
+        kind="value",
+        unit="osc100",
+        warmup_bars=0,
+        params={"func": "RSI", "timeperiod": 6, "output": "upper"},
+    )
+    with pytest.raises(ValueError):
+        features.compute_table(bars, [single], tf=5)
+
+    multi = schema.FeatureSpec(
+        name="bb_alias_bad",
+        source="talib",
+        timeframe="both",
+        kind="value",
+        unit="price",
+        warmup_bars=0,
+        params={"func": "BBANDS", "timeperiod": 20, "output": "widht"},
+    )
+    with pytest.raises(ValueError):
+        features.compute_table(bars, [multi], tf=5)
+
+    # A multi-output function must name its output explicitly.
+    unnamed = schema.FeatureSpec(
+        name="macd_alias_missing",
+        source="talib",
+        timeframe="both",
+        kind="value",
+        unit="price_delta",
+        warmup_bars=0,
+        params={"func": "MACD", "fastperiod": 12, "slowperiod": 26, "signalperiod": 9},
+    )
+    with pytest.raises(ValueError):
+        features.compute_table(bars, [unnamed], tf=5)
+
+    # The documented aliases keep working.
+    good = schema.FeatureSpec(
+        name="macd_alias_ok",
+        source="talib",
+        timeframe="both",
+        kind="value",
+        unit="price_delta",
+        warmup_bars=0,
+        params={"func": "MACD", "fastperiod": 12, "slowperiod": 26, "signalperiod": 9, "output": "hist"},
+    )
+    out = features.compute_table(bars, [good], tf=5)
+    assert "macd_alias_ok" in out.columns

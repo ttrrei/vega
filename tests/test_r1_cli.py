@@ -277,3 +277,46 @@ def test_cli_error_exit_codes_for_bad_args_and_domain_errors(tmp_path: Path) -> 
 
     # Audit missing instrument
     assert cli.main(["data", "audit", "--instrument", "MISSING_INST"]) != 0
+
+
+def test_cli_reports_failed_instruments_as_warnings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Per-instrument failures must surface as CLI warnings, not vanish (S4)."""
+    from vega import cli, evaluate, features, runner, schema
+
+    strat_file = tmp_path / "strat.yaml"
+    strat_file.write_text(STRATEGY_YAML, encoding="utf-8")
+
+    parsed = schema.parse(STRATEGY_YAML, features.list_features())
+    fake_result = runner.RunResult(
+        strategy=parsed,
+        results={
+            "EUR_USD": evaluate.InstrumentResult(
+                instrument="EUR_USD", status="ok", trades=None, n_bars=10
+            ),
+            "BTC_USD": evaluate.InstrumentResult(
+                instrument="BTC_USD", status="failed", trades=None, n_bars=0,
+                error="ValueError: boom",
+            ),
+        },
+        report={
+            "pool": {
+                "n_universe": 2,
+                "n_ok": 1,
+                "n_failed": 1,
+                "profitable_count": 0,
+                "geomean_of_geomeans": None,
+                "median_of_medians": None,
+            },
+            "goals_all_met": False,
+        },
+        meta={"split": "research"},
+    )
+    monkeypatch.setattr(cli.runner, "run", lambda *a, **k: fake_result)
+
+    assert cli.main(["run", str(strat_file)]) == 0
+    out = capsys.readouterr().out
+    assert "[WARN]" in out
+    assert "BTC_USD" in out
+    assert "boom" in out

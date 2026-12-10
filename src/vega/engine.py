@@ -9,6 +9,7 @@ import pandas as pd
 
 from vega.errors import (
     BadPrice,
+    BadSignal,
     DuplicateTime,
     LengthMismatch,
     MissingQuoteColumns,
@@ -86,6 +87,13 @@ def _validate_inputs(
     ):
         if len(arr) != n:
             raise LengthMismatch(f"Signal {name} length {len(arr)} != bars length {n}")
+        values = np.asarray(arr)
+        if values.dtype != np.bool_:
+            # A non-boolean array would be silently coerced (``bool(NaN)`` is
+            # True), turning an unknown signal into a real entry.
+            raise BadSignal(
+                f"Signal {name} must be a boolean array, got dtype {values.dtype}"
+            )
 
     times = pd.to_datetime(bars["time"], utc=True)
     if times.isna().any():

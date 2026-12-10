@@ -285,6 +285,16 @@ def _cmd_run(strategy_path: str, save_target: str | None) -> int:
             "(Gate A may be misread)"
         )
 
+    failed = sorted(
+        (inst, res.error)
+        for inst, res in (getattr(res, "results", None) or {}).items()
+        if res.status != "ok"
+    )
+    if failed:
+        print(f"[WARN] {len(failed)} instrument(s) failed and contributed no trades:")
+        for inst, error in failed:
+            print(f"  - {inst}: {error}")
+
     if save_pair is not None:
         direction, track = save_pair
         run_id = runs.write_run(direction, track, strategy_text, res)

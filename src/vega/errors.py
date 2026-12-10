@@ -131,6 +131,10 @@ class UnsortedBars(VegaError):
     code = "UnsortedBars"
 
 
+class BadSignal(VegaError):
+    code = "BadSignal"
+
+
 class DuplicateTime(VegaError):
     code = "DuplicateTime"
 
