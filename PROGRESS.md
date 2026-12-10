@@ -1,6 +1,7 @@
-# PROGRESS — 当前切片：门禁 A（`probe/a2`）6 条基线摸底归档完成（非阻塞诊断），下周进入 R2
+# PROGRESS — 当前切片：R2 前审计整改（`final.md` 合并审计 A/B/S 类任务单，执行中）
 
 ## 已完成项
+- **S1 撮合循环去 Timestamp 装箱**（审计 S1）：`engine.simulate` 的 hot loop 改用整数时钟（`DatetimeIndex` 原生单位 `asi8`）运算，只在写入成交记录时重建 `pd.Timestamp`；525k 根 bar 的 `simulate` 由 **4.52s → 0.80s（5.7×）**，成交记录逐笔不变（`tests/test_r1_p1_golden.py` 仍逐位一致）；新增 2 项回归（`125 passed`）— commit `217c527`
 - **R0 基线**：`config`/`errors`、`engine.simulate`、`schema.parse`、`compiler.compile`、`evaluate`、`data`/`catalog`/`store`、`features`、`runner`/`runs`、`tests/test_imports.py`（`42 passed`）— commit `e235a80`
 - **R0-H 加固切片（Stage A + B）**：`is_complete`/成交量校验、零交易 `trades.parquet` schema、`RESEARCH_START/END` 收敛、CI、`RunMeta.env`/`git_dirty`、PREP 哨兵令牌、`data_id` 内容摘要、generation 指针、`bad_ohlc`、微秒 UTC 精度（`66 passed`）— commit `c144777`（账本回填 `5162ec3`）
 - **R1-0 文档与 G1=15 常量同步**：更新 `docs/interfaces.md`（v0.2.18）、`docs/requirements.md`、`docs/design_process.md`、`docs/product_playbook.md`、`docs/VEGA_ROADMAP_SUPPLEMENT.md`（§4.4 笔误修正）；提取 `evaluate.G1_MIN_PROFITABLE = 15` 并升 `REPORT_VERSION = "2"`；新增 `test_evaluate_g1_boundary_14_vs_15_instruments` 与 `test_evaluate_g1_15_and_g5_strip_best_evaluated_separately`（`68 passed`）— commit `cfb47e2`
@@ -23,7 +24,7 @@
 - **门禁 A（`probe/a2`）基线摸底 —— 6 条基线策略（非阻塞诊断，本周 R1 收官归档）**：基于 `g0004`（121 特征列）新设计 6 条风格互补的基线策略（60m 顺势双向 / 60m 均值回归双向 / 5m+1h 顺大势逆小势 / 5m Donchian 突破+vol_regime 过滤 / 60m 纯多对照 / 60m 纯空对照），全部经 `.venv/bin/vega run <yaml> --save probe/a2` 跑全 **21 标的 2020–2025 研究窗口**、**真实双向扣点差**（多头 ask 进 / bid 出，空头 bid 进 / ask 出），落盘 `~/.vega/runs/probe/a2/r0001…r0006`（各含 `metrics.json`/`strategy.yaml`/`trades.parquet`）。**结论：无策略达到 ≥11/21 盈利且 geomean > 0**；门禁 A 按**非阻塞诊断摸底**处理，**不阻塞进入 R2**。策略 YAML 在 `scratch/gate_a/`（`scratch/` 已 gitignore 不入库；每个 run 目录自带 `strategy.yaml` 副本可复现）— 本次提交 `docs(progress): record Gate A (probe/a2) 6-strategy baseline diagnostics`
 
 ## 验证状态
-- `.venv/bin/python -m pytest -q`：**123 passed**（0 warnings）；
+- `.venv/bin/python -m pytest -q`：**125 passed**（0 warnings）；
 - **门禁 A（`probe/a2`）6 条基线真实摸底结果**（`g0004` / `feature_set_id=cacea282efb2`，21 标的 2020–2025，真实扣点差；`✗`=未达标、`—`=不适用）：
 
   | 策略 | run_id | 盈利/21 | geomean | median | 成交 | hard_stop% | 多 | 空 | G1 | G2 | G3 | G4 | G5 |
@@ -65,6 +66,7 @@
 - `REPORT_VERSION` 在 R1-0 由 `"1"` 升为 `"2"`（因 G1 门槛从 11 调整为 15 改变了 `Report.goals[0]` 与 `goals_all_met`；已与用户确认）
 
 ## 下一步待做
+0. **审计整改剩余项**（见 `final.md` 任务单）：A 类（A1/A2/A3/A4/A5/A7/A8/A10/A12）、B 类（B1/B2/B3/B4/B5/B6/B7）、S 类（S2–S7）。顺序：先做无规格影响的 S2–S7/A3/A4/A5.3/B1/B6，再出规格 diff 文档请用户确认，最后落 A1/A2/A7 与 B 类。
 1. **R2 手动单 Track 闭环**（`runs`、`lessons`、`patch.export`/`apply`、`prompts/patch_instructions.md`）。门禁 A 6 条基线（`r0001`–`r0006`）作为本周 R1 收官后的**诊断基线归档**供 R2 参考；**门禁 A 未达标不阻塞 R2**。
    - **R2 首轮突破方向 1（以 `a2` 为底座）**：`a2_reversion_60m`（`r0001`）胜率 63.3%、median `+0.001883`，但被 **17.22% 的 -2% 硬止损**拖到 geomean `-0.000821`。方向 = 在 `a2` 上加**趋势/波动率体制过滤**（`vol_regime_*`、`sep_ema_*`）与**更快的结构出场**，压低 17% 的硬止损尾部，把"高胜率 + 正中位数"转成正的几何平均。
    - **R2 首轮突破方向 2（分方向研究 + 原生非对称 entry/exit）**：利用门禁 A 暴露的**原生多空非对称**（多头边际 `+0.000625` vs 空头 `-0.001463`）与 `runs/long`、`runs/short` 分方向轨道，避免弱空头盲目占仓拖累强多头（`a1` 5/21 弱于 `a5` 10/21 即为此）。
