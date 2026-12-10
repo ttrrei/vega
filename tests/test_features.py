@@ -47,6 +47,8 @@ def _expected_specs() -> dict[str, tuple[str, int]]:
         exp[f"donchian_high_{w}"] = ("price", w - 1)
         exp[f"donchian_low_{w}"] = ("price", w - 1)
         exp[f"donchian_pos_{w}"] = ("ratio_pos", w - 1)
+        exp[f"donchian_high_prev_{w}"] = ("price", w)
+        exp[f"donchian_low_prev_{w}"] = ("price", w)
     for fast, slow, signal in ((12, 26, 9), (24, 52, 18)):
         suffix = f"{fast}_{slow}_{signal}"
         warmup = slow + signal - 2
@@ -743,3 +745,106 @@ def test_build_keeps_the_lock_when_the_holder_is_alive(tmp_path: Path) -> None:
 
     with pytest.raises(BuildBusy):
         features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=reg)
+
+
+def _bars_from_quotes(
+    mid_c: np.ndarray,
+    *,
+    mid_h: np.ndarray | None = None,
+    mid_l: np.ndarray | None = None,
+) -> pd.DataFrame:
+    n = len(mid_c)
+    high = mid_c if mid_h is None else mid_h
+    low = mid_c if mid_l is None else mid_l
+    return pd.DataFrame({
+        "time": pd.date_range("2024-01-02T00:00:00Z", periods=n, freq="5min", tz="UTC"),
+        "volume": np.full(n, 10, dtype=np.int64),
+        "n_bars": np.full(n, 5, dtype=np.int16),
+        "mid_o": mid_c,
+        "mid_h": high,
+        "mid_l": low,
+        "mid_c": mid_c,
+        "bid_o": mid_c, "bid_h": high, "bid_l": low, "bid_c": mid_c,
+        "ask_o": mid_c, "ask_h": high, "ask_l": low, "ask_c": mid_c,
+    })
+
+
+def _donchian_spec(name: str, func: str, period: int, warmup: int) -> schema.FeatureSpec:
+    return schema.FeatureSpec(
+        name=name,
+        source="talib",
+        timeframe="both",
+        kind="value",
+        unit="price",
+        warmup_bars=warmup,
+        params={"func": func, "timeperiod": period, "output": "high"},
+    )
+
+
+def test_donchian_prev_bounds_exclude_the_current_bar() -> None:
+    """Hand-computed: the previous-N bound is the channel shifted by one bar (A1)."""
+    mid = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
+    bars = _bars_from_quotes(mid)
+    reg = [
+        _donchian_spec("ch", "DONCHIAN", 3, 2),
+        _donchian_spec("ch_prev", "DONCHIAN_PREV", 3, 3),
+    ]
+    out = features.compute_table(bars, reg, tf=5)
+    channel = out["ch"].to_numpy()
+    prev = out["ch_prev"].to_numpy()
+
+    assert np.isnan(channel[:2]).all()
+    assert np.allclose(channel[2:], [3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
+    assert np.isnan(prev[:3]).all()
+    assert np.allclose(prev[3:], [3.0, 4.0, 5.0, 6.0, 7.0])
+
+
+def test_donchian_breakout_requires_the_previous_bar_bound() -> None:
+    """`close > donchian_high_N` is dead; the previous-bar bound is not (A1)."""
+    rng = np.random.default_rng(1)
+    n = 50_000
+    close = 1.1 * np.exp(np.cumsum(rng.normal(0, 4e-4, n)))
+    open_ = np.r_[1.1, close[:-1]]
+    high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, 2e-4, n)))
+    low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, 2e-4, n)))
+    bars = _bars_from_quotes(close, mid_h=high, mid_l=low)
+
+    reg = [
+        _donchian_spec("ch", "DONCHIAN", 24, 23),
+        _donchian_spec("ch_prev", "DONCHIAN_PREV", 24, 24),
+    ]
+    out = features.compute_table(bars, reg, tf=5)
+    channel = out["ch"].to_numpy()
+    prev = out["ch_prev"].to_numpy()
+    valid = np.isfinite(channel) & np.isfinite(prev)
+
+    assert int((close[valid] > channel[valid]).sum()) == 0
+    assert int((close[valid] > prev[valid]).sum()) > 0
+
+
+def test_donchian_prev_columns_are_the_published_channel_shifted() -> None:
+    """The new columns must not change the published ones (A1)."""
+    bars = _make_bars_df(300)
+    reg = [
+        f for f in features.list_features()
+        if f.name in {
+            "donchian_high_48", "donchian_high_prev_48",
+            "donchian_low_48", "donchian_low_prev_48",
+        }
+    ]
+    out = features.compute_table(bars, reg, tf=5)
+    for published, previous in (
+        ("donchian_high_48", "donchian_high_prev_48"),
+        ("donchian_low_48", "donchian_low_prev_48"),
+    ):
+        np.testing.assert_array_equal(
+            out[previous].to_numpy()[1:], out[published].to_numpy()[:-1]
+        )
+
+
+def test_donchian_prev_implementation_is_covered_by_the_feature_set_id() -> None:
+    """The new self-computed function must be hashed into feature_set_id (A1)."""
+    assert "DONCHIAN_PREV" in features._SPECIAL_IMPLS
+    digest = features._impl_digest("DONCHIAN_PREV")
+    assert digest
+    assert digest != features._impl_digest("DONCHIAN")

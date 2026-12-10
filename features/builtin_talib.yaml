@@ -997,6 +997,114 @@ features:
     enabled: true
     params: {func: MFI, timeperiod: 60}
     description: "60-period money flow index of mid prices and volume"
+  - name: donchian_high_prev_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 12
+    enabled: true
+    params: {func: DONCHIAN_PREV, timeperiod: 12, output: high}
+    description: "12-period Donchian upper bound of the previous 12 bars (excludes the current bar; the comparable bound for breakout tests)"
+  - name: donchian_low_prev_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 12
+    enabled: true
+    params: {func: DONCHIAN_PREV, timeperiod: 12, output: low}
+    description: "12-period Donchian lower bound of the previous 12 bars (excludes the current bar; the comparable bound for breakout tests)"
+  - name: donchian_high_prev_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 24
+    enabled: true
+    params: {func: DONCHIAN_PREV, timeperiod: 24, output: high}
+    description: "24-period Donchian upper bound of the previous 24 bars (excludes the current bar; the comparable bound for breakout tests)"
+  - name: donchian_low_prev_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 24
+    enabled: true
+    params: {func: DONCHIAN_PREV, timeperiod: 24, output: low}
+    description: "24-period Donchian lower bound of the previous 24 bars (excludes the current bar; the comparable bound for breakout tests)"
+  - name: donchian_high_prev_48
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 48
+    enabled: true
+    params: {func: DONCHIAN_PREV, timeperiod: 48, output: high}
+    description: "48-period Donchian upper bound of the previous 48 bars (excludes the current bar; the comparable bound for breakout tests)"
+  - name: donchian_low_prev_48
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 48
+    enabled: true
+    params: {func: DONCHIAN_PREV, timeperiod: 48, output: low}
+    description: "48-period Donchian lower bound of the previous 48 bars (excludes the current bar; the comparable bound for breakout tests)"
+  - name: donchian_high_prev_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 60
+    enabled: true
+    params: {func: DONCHIAN_PREV, timeperiod: 60, output: high}
+    description: "60-period Donchian upper bound of the previous 60 bars (excludes the current bar; the comparable bound for breakout tests)"
+  - name: donchian_low_prev_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 60
+    enabled: true
+    params: {func: DONCHIAN_PREV, timeperiod: 60, output: low}
+    description: "60-period Donchian lower bound of the previous 60 bars (excludes the current bar; the comparable bound for breakout tests)"
+  - name: donchian_high_prev_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 120
+    enabled: true
+    params: {func: DONCHIAN_PREV, timeperiod: 120, output: high}
+    description: "120-period Donchian upper bound of the previous 120 bars (excludes the current bar; the comparable bound for breakout tests)"
+  - name: donchian_low_prev_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 120
+    enabled: true
+    params: {func: DONCHIAN_PREV, timeperiod: 120, output: low}
+    description: "120-period Donchian lower bound of the previous 120 bars (excludes the current bar; the comparable bound for breakout tests)"
+  - name: donchian_high_prev_288
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 288
+    enabled: true
+    params: {func: DONCHIAN_PREV, timeperiod: 288, output: high}
+    description: "288-period Donchian upper bound of the previous 288 bars (excludes the current bar; the comparable bound for breakout tests)"
+  - name: donchian_low_prev_288
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 288
+    enabled: true
+    params: {func: DONCHIAN_PREV, timeperiod: 288, output: low}
+    description: "288-period Donchian lower bound of the previous 288 bars (excludes the current bar; the comparable bound for breakout tests)"
   - name: vol_ratio_12
     source: talib
     timeframe: both

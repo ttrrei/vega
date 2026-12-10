@@ -138,6 +138,37 @@ def _eval_donchian(
     raise ValueError(f"Unsupported Donchian output '{output}'")
 
 
+def _eval_donchian_prev(
+    output: str,
+    params: dict[str, Any],
+    o: np.ndarray,
+    h: np.ndarray,
+    l: np.ndarray,
+    c: np.ndarray,
+    v: np.ndarray,
+) -> np.ndarray:
+    """Donchian channel bound over the previous N bars, excluding the current bar.
+
+    The published ``donchian_high/low_*`` bounds include the current bar, so
+    ``close > donchian_high_N`` can never hold.  A breakout must be compared
+    against a bound that was already in place before the current bar.
+    """
+    period = int(params["timeperiod"])
+    n = len(h)
+    high = np.asarray(talib.MAX(h, timeperiod=period), dtype=np.float64)
+    low = np.asarray(talib.MIN(l, timeperiod=period), dtype=np.float64)
+    prev_high = np.full(n, np.nan, dtype=np.float64)
+    prev_low = np.full(n, np.nan, dtype=np.float64)
+    if period < n:
+        prev_high[period:] = high[period - 1 : n - 1]
+        prev_low[period:] = low[period - 1 : n - 1]
+    if output == "high":
+        return prev_high
+    if output == "low":
+        return prev_low
+    raise ValueError(f"Unsupported Donchian-prev output '{output}'")
+
+
 def _eval_vol_ratio(
     output: str,
     params: dict[str, Any],
@@ -225,6 +256,7 @@ def _eval_roc_atr(
 #: hashed into ``feature_set_id`` (see :func:`_impl_digest`).
 _SPECIAL_IMPLS: dict[str, Any] = {
     "DONCHIAN": _eval_donchian,
+    "DONCHIAN_PREV": _eval_donchian_prev,
     "VOL_RATIO": _eval_vol_ratio,
     "DIST_EMA": _eval_dist_ema,
     "SEP_EMA": _eval_sep_ema,
