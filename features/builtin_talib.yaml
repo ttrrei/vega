@@ -1024,3 +1024,149 @@ features:
     enabled: true
     params: {func: VOL_RATIO, timeperiod: 60}
     description: "60-period volume divided by its simple moving average"
+
+  # ATR-normalized structural features (mid_o/h/l/c + volume)
+  - name: dist_ema_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: atr_dist
+    warmup_bars: 12
+    enabled: true
+    params: {func: DIST_EMA, timeperiod: 12}
+    description: "12-period mid close distance from EMA normalized by ATR"
+  - name: dist_ema_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: atr_dist
+    warmup_bars: 24
+    enabled: true
+    params: {func: DIST_EMA, timeperiod: 24}
+    description: "24-period mid close distance from EMA normalized by ATR"
+  - name: dist_ema_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: atr_dist
+    warmup_bars: 60
+    enabled: true
+    params: {func: DIST_EMA, timeperiod: 60}
+    description: "60-period mid close distance from EMA normalized by ATR"
+  - name: dist_ema_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: atr_dist
+    warmup_bars: 120
+    enabled: true
+    params: {func: DIST_EMA, timeperiod: 120}
+    description: "120-period mid close distance from EMA normalized by ATR"
+  - name: dist_ema_240
+    source: talib
+    timeframe: both
+    kind: value
+    unit: atr_dist
+    warmup_bars: 240
+    enabled: true
+    params: {func: DIST_EMA, timeperiod: 240}
+    description: "240-period mid close distance from EMA normalized by ATR"
+  - name: sep_ema_6_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: atr_dist
+    warmup_bars: 24
+    enabled: true
+    params: {func: SEP_EMA, fastperiod: 6, slowperiod: 24}
+    description: "EMA(6) minus EMA(24) separation normalized by ATR(24)"
+  - name: sep_ema_12_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: atr_dist
+    warmup_bars: 60
+    enabled: true
+    params: {func: SEP_EMA, fastperiod: 12, slowperiod: 60}
+    description: "EMA(12) minus EMA(60) separation normalized by ATR(60)"
+  - name: sep_ema_24_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: atr_dist
+    warmup_bars: 120
+    enabled: true
+    params: {func: SEP_EMA, fastperiod: 24, slowperiod: 120}
+    description: "EMA(24) minus EMA(120) separation normalized by ATR(120)"
+  - name: sep_ema_60_240
+    source: talib
+    timeframe: both
+    kind: value
+    unit: atr_dist
+    warmup_bars: 240
+    enabled: true
+    params: {func: SEP_EMA, fastperiod: 60, slowperiod: 240}
+    description: "EMA(60) minus EMA(240) separation normalized by ATR(240)"
+  - name: vol_regime_6_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: vol_regime
+    warmup_bars: 24
+    enabled: true
+    params: {func: VOL_REGIME, shortperiod: 6, longperiod: 24}
+    description: "ATR(6) divided by ATR(24) volatility regime ratio"
+  - name: vol_regime_12_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: vol_regime
+    warmup_bars: 60
+    enabled: true
+    params: {func: VOL_REGIME, shortperiod: 12, longperiod: 60}
+    description: "ATR(12) divided by ATR(60) volatility regime ratio"
+  - name: vol_regime_24_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: vol_regime
+    warmup_bars: 120
+    enabled: true
+    params: {func: VOL_REGIME, shortperiod: 24, longperiod: 120}
+    description: "ATR(24) divided by ATR(120) volatility regime ratio"
+  - name: vol_regime_60_240
+    source: talib
+    timeframe: both
+    kind: value
+    unit: vol_regime
+    warmup_bars: 240
+    enabled: true
+    params: {func: VOL_REGIME, shortperiod: 60, longperiod: 240}
+    description: "ATR(60) divided by ATR(240) volatility regime ratio"
+  - name: roc_atr_6
+    source: talib
+    timeframe: both
+    kind: value
+    unit: atr_dist
+    warmup_bars: 6
+    enabled: true
+    params: {func: ROC_ATR, timeperiod: 6}
+    description: "6-period mid close change normalized by ATR"
+  - name: roc_atr_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: atr_dist
+    warmup_bars: 12
+    enabled: true
+    params: {func: ROC_ATR, timeperiod: 12}
+    description: "12-period mid close change normalized by ATR"
+  - name: roc_atr_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: atr_dist
+    warmup_bars: 24
+    enabled: true
+    params: {func: ROC_ATR, timeperiod: 24}
+    description: "24-period mid close change normalized by ATR"

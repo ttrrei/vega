@@ -1,4 +1,4 @@
-# PROGRESS — 当前切片：Step 2 宽表完成，待过门禁 A 并进入 R2
+# PROGRESS — 当前切片：Step 2 宽表（121 列）+ TA-Lib 自省分派器完成，待过门禁 A 并进入 R2
 
 ## 已完成项
 - **R0 基线**：`config`/`errors`、`engine.simulate`、`schema.parse`、`compiler.compile`、`evaluate`、`data`/`catalog`/`store`、`features`、`runner`/`runs`、`tests/test_imports.py`（`42 passed`）— commit `e235a80`
@@ -18,8 +18,13 @@
 
 - **宽表量纲拆分与 worker 资源护栏**：`willr_*` 改 `osc100_neg`，原 `ratio` 拆为 `band_width`/`vol_ratio`/`ratio_pos`（`bb_pctb`/`donchian_pos` 零分母中性 0.5，其余 0.0）；`_worker_count()` 改用 CPU 亲和性并按 `/proc/meminfo MemAvailable` 每 worker 预留 2 GiB 封顶；新增跨 unit 拒绝与退化中性值/资源护栏回归；`docs/interfaces.md` 升 v0.2.27（**120 passed**）— commit `af0c7c8`
 
+- **TA-Lib 自省通用分派器 + 16 列跨尺度归一化结构特征（v0.2.28）**：`_eval_talib_feature()` 改为经 `talib.abstract.Function(func_name)` 自省 `input_names`/`output_names` 自动组装 `mid_o/h/l/c/v` 并按 `_OUTPUT_HINTS` 取输出列；Vega 自算的 6 个函数（`DONCHIAN`/`VOL_RATIO`/`DIST_EMA`/`SEP_EMA`/`VOL_REGIME`/`ROC_ATR`）各拆为**独立函数**并登记 `_SPECIAL_IMPLS`，`compute_table` 按 `source` 分派；`builtin_talib.yaml` 新增 16 列（`dist_ema_12/24/60/120/240`、`sep_ema_6_24/12_60/24_120/60_240`、`vol_regime_6_24/12_60/24_120/60_240`、`roc_atr_6/12/24`），新增 `atr_dist`（以 ATR 为单位，1.0 = 1 个 ATR）与 `vol_regime`（成交量比，中性 1.0）两个无量纲 unit；`feature_set_id` 对 **Vega 自算特征额外哈希实现源码**（`_impl_digest()` 取 `inspect.getsource` 的 sha256 混进 `feature_signature`），改实现必改 id，不会同 id 异值（D-H2）；去掉测试里的特征数量硬编码，改为注册表↔YAML 双向一致性；`docs/interfaces.md` 升 v0.2.28（**123 passed**）— 本次提交 `feat(r1): add TA-Lib abstract dispatcher and 16 normalized structural features`
+
 ## 验证状态
-- `.venv/bin/python -m pytest -q`：**120 passed**（0 warnings）；
+- `.venv/bin/python -m pytest -q`：**123 passed**（0 warnings）；
+- v0.2.28 真机实测（`~/.vega` 21 标的 2020–2025）：`vega features build` 生成 `g0004`（`feature_set_id=cacea282efb2`，5m/1h 各 **121 特征列**、含报价列共 **136 列**），耗时 **57.48s**、单进程最大 RSS **1.22 GiB**（CPU 828%、`Swaps: 0`），单 generation **9.9G**，`df -h ~` 余 **40G**；`vega doctor` 全 11 项 `[OK]`；
+- **重构不改变已发布数值**：`g0004` 的原有 105 个特征列与建库前 `g0003`（`scratch/g0003_eurusd_5m.npz` 快照）在 `EUR_USD` 5m 上 **max|Δ| = 0.0（105/105 逐位一致）**，15 个基列亦逐行一致；新增 16 列 warmup 后 **NaN 0 条、inf 0 条**，取值域合理（`atr_dist` ±7～±34 个 ATR；`vol_regime` 0.17–2.78）；
+- **分派器等价性**：`test_abstract_dispatcher_matches_direct_talib_calls` 直接对比 `talib.*` 原生调用与自省分派结果，逐位相等（`assert_array_equal`）；
 - Step 2 真机实测（`~/.vega` 21 标的 2020–2025）：`vega features build` 生成 `g0002`（`feature_set_id=6beab2934725`，5m/1h 各 105 特征列、含报价列共 120 列），耗时 **105.64s**、单进程最大 RSS **1.09 GiB**（12 worker 并发时系统已用峰值约 **11.5 GiB**），单 generation **8.5G**，`df -h ~` 余 **42G**；`vega doctor` 全 11 项 `[OK]`；含 `bb_pctb_20`/`donchian_pos_48`/`natr_12` 的临时策略 `runner.run()` 投影 5 列主周期 + 1 列 tf:60，21/21 成功，耗时 **77.73s**、峰值 RSS **626 MiB**；该策略为**负面基线**：`ok=21/21, profitable=0/21, geomean=-0.000435, median=-0.000202, goals_all_met=False`；
 - 量纲拆分后重建 `g0003`：`feature_set_id=3b778a707680`，建库耗时 **59.99s**，单进程最大 RSS **1.06 GiB**（12 worker 并发，MemAvailable 43.5 GiB → 内存封顶 21，不缩减 12），单 generation **8.5G**，`g0002` 已按 `keep_generations=1` 清理，`df -h ~` 余 **42G**；`vega doctor` 全 11 项 `[OK]`；
 - 历史基线：`.venv/bin/python -m pytest -q`：**114 passed in 31.49s**（0 warnings）；`.venv/bin/vega doctor`：全 11 项 `[OK]`（含新增 `ingest_manifest`）
@@ -31,9 +36,13 @@
 
 ## 临时裁决
 - prompt 所说"§2.4 单位图例"在当前 `docs/interfaces.md` 实为 `Signals` 节，单位图例位于 §2.3；按实际位置更新，未挪动章节编号。
-- Step 2 列数：prompt 的"145–160 列"与逐项清单（新增 80 + 原 25 = 105）不符，按用户确认采用清单口径 **105 个特征列**；prompt 示例里的 `natr_14` 不在指定周期 `[6,12,24,60,120]` 中，临时策略改用 `natr_12`。
+- **超出 prompt 字面范围的一处补强（已自行决定，如需回退请指出）**：prompt 要求 16 个新特征标 `source: talib`，但它们的实现是 Vega 自算的（`_eval_special_feature`），若沿用 `source: talib` 则 `feature_signature` 只哈希 `params`、**不覆盖实现代码**——改 `DIST_EMA` 等公式不会改变 `feature_set_id`，会在同一 id 下悄悄发布不同数值（D-H2 失效）。故保留 `source: talib` 的字面写法（避免破坏 yaml↔注册表的一致性断言），但在 `feature_signature` 里对 `_SPECIAL_FUNCS` 额外混入实现源码摘要（`_impl_digest()`），并同步 `docs/interfaces.md` §2.9 的 `feature_set_id` 口径。数值零影响（只改摘要），已补 `test_feature_set_id_covers_vega_side_implementations` 回归。
+- `features.keep_generations` 真机配置为 **1**（`~/.vega/config.yml`）：每次建库后只保留当前一代，上一代被清理。指针切换与视图刷新顺序仍是"先切指针 → 再刷视图 → 最后清理"，但**并发读者若正读旧代文件，旧代可能在读途中被删**——门禁 A 及 R2 的并发回测前建议改回 `2`。
+- Step 2 列数：prompt 的"145–160 列"与逐项清单（新增 80 + 原 25 = 105）不符，按用户确认采用清单口径 **105 个特征列**；prompt 示例里的 `natr_14` 不在指定周期 `[6,12,24,60,120]` 中，临时策略改用 `natr_12`。v0.2.28 在此基础上再加 **16 列**，当前内置特征共 **121 列**。
 - `Signals.timeframe_minutes: int = 5`：由 `compiler.compile` 从 `strategy.timeframe_minutes` 写入，供 `engine.simulate` 计算 `signal_time = bar_time + tf`（保持 `simulate(bars, signals, instrument, rules)` 4 参签名；若错需核对 `engine` 与 `compiler` 调用处）
 - `REPORT_VERSION` 在 R1-0 由 `"1"` 升为 `"2"`（因 G1 门槛从 11 调整为 15 改变了 `Report.goals[0]` 与 `goals_all_met`；已与用户确认）
 
 ## 下一步待做
 1. 过 **门禁 A（A2 探针 `probe/a2`）**；随后 R2 手动单 Track 闭环（`runs`、`lessons`、`patch.export`/`apply`、`prompts/patch_instructions.md`）。
+2. 门禁 A / R2 并发回测前把 `~/.vega/config.yml` 的 `features.keep_generations` 改回 **2**（当前为 1，旧代会被清理，并发读者有读到半删文件的窗口）。
+3. 门禁 A 的探针策略尚未在仓库中（`probe/a2` 只是 run 的方向名）：现有两条基线都是亏的（宽表探针 `profitable=0/21, geomean=-0.000435`；R1-7 基线 D4 分桶 `geomean=-0.000571`），而门禁要求 **≥11/21 盈利且全池几何平均 > 0**，需要新写一条探针策略；写的时候注意 §2.3 的 unit 尺度（`osc100_neg` 的 WILLR 是 −100–0、`pct` 是百分点）。

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import yaml
 import zipfile
@@ -9,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import talib
 
 from vega import config, data, features, schema, store
 from vega.errors import BadPrice, BuildBusy, DuplicateFeature, FeaturesBuilding, NoData, UnitMismatch
@@ -53,6 +56,13 @@ def _expected_specs() -> dict[str, tuple[str, int]]:
         exp[f"vol_ratio_{w}"] = ("vol_ratio", w - 1)
     for w in (14, 24, 60):
         exp[f"mfi_{w}"] = ("osc100", w)
+    for w in (12, 24, 60, 120, 240):
+        exp[f"dist_ema_{w}"] = ("atr_dist", w)
+    for fast, slow in ((6, 24), (12, 60), (24, 120), (60, 240)):
+        exp[f"sep_ema_{fast}_{slow}"] = ("atr_dist", slow)
+        exp[f"vol_regime_{fast}_{slow}"] = ("vol_regime", slow)
+    for w in (6, 12, 24):
+        exp[f"roc_atr_{w}"] = ("atr_dist", w)
     return exp
 
 
@@ -213,8 +223,8 @@ def test_builtin_registry_matches_yaml_units_and_schema_linkage() -> None:
     reg = features.list_features()
     expected = _expected_specs()
     by_name = {s.name: s for s in reg}
-    assert len(expected) == 105
     assert set(by_name) == set(expected)
+    assert len(by_name) == len(expected)
 
     yaml_path = config.builtin_features_dir() / "builtin_talib.yaml"
     raw = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
@@ -225,7 +235,7 @@ def test_builtin_registry_matches_yaml_units_and_schema_linkage() -> None:
 
     allowed_units = {
         "price", "price_delta", "osc100", "osc100_neg", "osc", "pct",
-        "band_width", "vol_ratio", "ratio_pos", "bool",
+        "band_width", "vol_ratio", "ratio_pos", "atr_dist", "vol_regime", "bool",
     }
     assert "ratio" not in allowed_units
     assert schema.SCALE_DEPENDENT_UNITS == {"price", "price_delta"}
@@ -293,7 +303,11 @@ exit:
 
 def test_builtin_all_features_warmup_prefix_invariance_and_mid_only() -> None:
     reg = features.list_features()
-    assert len(reg) == 105
+    yaml_path = config.builtin_features_dir() / "builtin_talib.yaml"
+    raw = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    assert set(s.name for s in reg) == set(item["name"] for item in raw["features"])
+    for required in ("ema_12", "sma_24", "rsi_12", "atr_6", "adx_60"):
+        assert required in {s.name for s in reg}
     bars = _make_bars_df(400)
     feats = features.compute_table(bars, reg, tf=5)
 
@@ -372,6 +386,142 @@ def test_degenerate_position_ratios_use_neutral_default() -> None:
         arr = feats[name].to_numpy(dtype=np.float64)
         warmup = warmups[name]
         np.testing.assert_array_equal(arr[warmup:], np.zeros(len(bars) - warmup))
+
+
+def test_abstract_dispatcher_matches_direct_talib_calls() -> None:
+    bars = _make_bars_df(400)
+    o = bars["mid_o"].to_numpy(dtype=np.float64)
+    h = bars["mid_h"].to_numpy(dtype=np.float64)
+    l = bars["mid_l"].to_numpy(dtype=np.float64)
+    c = bars["mid_c"].to_numpy(dtype=np.float64)
+    v = bars["volume"].to_numpy(dtype=np.float64)
+    upper, mid, lower = talib.BBANDS(c, timeperiod=20, nbdevup=2.0, nbdevdn=2.0, matype=0)
+    macd_line, macd_signal, macd_hist = talib.MACD(c, fastperiod=12, slowperiod=26, signalperiod=9)
+    slow_k, slow_d = talib.STOCH(
+        h, l, c, fastk_period=14, slowk_period=3, slowk_matype=0,
+        slowd_period=3, slowd_matype=0,
+    )
+    expected = {
+        "ema_12": talib.EMA(c, timeperiod=12),
+        "sma_12": talib.SMA(c, timeperiod=12),
+        "rsi_12": talib.RSI(c, timeperiod=12),
+        "atr_12": talib.ATR(h, l, c, timeperiod=12),
+        "adx_12": talib.ADX(h, l, c, timeperiod=12),
+        "bb_upper_20": upper,
+        "bb_mid_20": mid,
+        "bb_lower_20": lower,
+        "bb_width_20": (upper - lower) / mid,
+        "bb_pctb_20": (c - lower) / (upper - lower),
+        "natr_12": talib.NATR(h, l, c, timeperiod=12),
+        "macd_line_12_26_9": macd_line,
+        "macd_signal_12_26_9": macd_signal,
+        "macd_hist_12_26_9": macd_hist,
+        "stoch_k_14_3_3": slow_k,
+        "stoch_d_14_3_3": slow_d,
+        "cci_12": talib.CCI(h, l, c, timeperiod=12),
+        "willr_12": talib.WILLR(h, l, c, timeperiod=12),
+        "roc_12": talib.ROC(c, timeperiod=12),
+        "plus_di_12": talib.PLUS_DI(h, l, c, timeperiod=12),
+        "minus_di_12": talib.MINUS_DI(h, l, c, timeperiod=12),
+        "mfi_14": talib.MFI(h, l, c, v, timeperiod=14),
+    }
+    by_name = {s.name: s for s in features.list_features()}
+    subset = [by_name[name] for name in expected]
+    computed = features.compute_table(bars, subset, tf=5)
+    for name, arr in expected.items():
+        np.testing.assert_array_equal(
+            computed[name].to_numpy(dtype=np.float64),
+            np.asarray(arr, dtype=np.float64),
+            err_msg=name,
+        )
+
+
+def test_feature_set_id_covers_vega_side_implementations() -> None:
+    """Changing a Vega-side formula must change feature_set_id (D-H2).
+
+    Pure TA-Lib features keep the documented params-only digest; features Vega
+    computes itself additionally hash their implementation source, so a code
+    change cannot ship different numbers under an unchanged identifier.
+    """
+    reg = features.list_features()
+    by_name = {s.name: s for s in reg}
+
+    # Pure TA-Lib features keep the params-only digest (documented contract).
+    pure = by_name["ema_12"]
+    params_digest = hashlib.sha256(
+        json.dumps(pure.params or {}, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    assert features.feature_signature(pure).endswith(params_digest)
+
+    # Vega-side features mix their implementation digest in.
+    for name in ("dist_ema_12", "sep_ema_6_24", "vol_regime_6_24", "roc_atr_6"):
+        spec = by_name[name]
+        func_name = str((spec.params or {})["func"]).upper()
+        impl_digest = features._impl_digest(func_name)
+        assert impl_digest, func_name
+        params_digest = hashlib.sha256(
+            json.dumps(spec.params or {}, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+        expected = hashlib.sha256(
+            f"{params_digest}:{impl_digest}".encode("utf-8")
+        ).hexdigest()
+        assert features.feature_signature(spec).endswith(expected)
+        assert not features.feature_signature(spec).endswith(params_digest)
+
+    # The implementation digest is stable across calls and unique per function.
+    assert features._impl_digest("DIST_EMA") == features._impl_digest("DIST_EMA")
+    assert features._impl_digest("DIST_EMA") != features._impl_digest("SEP_EMA")
+    assert features._impl_digest("EMA") == ""
+
+
+def test_atr_normalized_features_finite_on_flat_bars_and_unit_isolation() -> None:
+    bars = _make_bars_df(80)
+    for col in ("mid_o", "mid_h", "mid_l", "mid_c"):
+        bars[col] = 1.2
+    bars["volume"] = 0
+    reg = features.list_features()
+    feats = features.compute_table(bars, reg, tf=5)
+    warmups = {s.name: s.warmup_bars for s in reg}
+
+    for name in ("dist_ema_12", "sep_ema_6_24", "vol_regime_6_24", "roc_atr_6"):
+        arr = feats[name].to_numpy(dtype=np.float64)
+        warmup = warmups[name]
+        assert np.all(np.isnan(arr[:warmup])), name
+        assert np.isfinite(arr[warmup:]).all(), name
+        assert not np.isinf(arr).any(), name
+    for name in ("dist_ema_12", "sep_ema_6_24", "roc_atr_6"):
+        arr = feats[name].to_numpy(dtype=np.float64)
+        np.testing.assert_array_equal(arr[warmups[name]:], 0.0)
+    vol = feats["vol_regime_6_24"].to_numpy(dtype=np.float64)
+    np.testing.assert_array_equal(vol[warmups["vol_regime_6_24"]:], 1.0)
+
+    valid_yaml = """
+name: r2_atr_dist_probe
+timeframe_minutes: 5
+hypothesis:
+  long: {structure: "ATR-normalized distance", break_condition: "distance compresses"}
+  short: null
+entry:
+  long:
+    all:
+      - {feature: dist_ema_12, op: lt, value: 0.5}
+      - {feature: vol_regime_6_24, op: gt, value: 1.0}
+  short: null
+exit:
+  long: {any: [{feature: dist_ema_12, op: gt, value: 2.0}]}
+  short: null
+"""
+    assert schema.parse(valid_yaml, reg).name == "r2_atr_dist_probe"
+    for leaf in (
+        "{feature: dist_ema_12, op: gt, ref: vol_regime_6_24}",
+        "{feature: vol_regime_6_24, op: gt, ref: dist_ema_12}",
+        "{feature: vol_regime_6_24, op: gt, ref: roc_6}",
+    ):
+        bad_yaml = valid_yaml.replace(
+            "{feature: dist_ema_12, op: lt, value: 0.5}", leaf
+        )
+        with pytest.raises(UnitMismatch):
+            schema.parse(bad_yaml, reg)
 
 
 def test_read_bars_forwards_connection_resource_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

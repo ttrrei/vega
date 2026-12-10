@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 import multiprocessing
@@ -18,6 +19,7 @@ import numpy as np
 import pandas as pd
 import talib
 import yaml
+from talib import abstract
 
 from vega import catalog, config, store
 from vega.errors import (
@@ -33,6 +35,17 @@ from vega.schema import FeatureSpec
 from vega.store import _PREP_TOKEN
 
 _MEMINFO_PATH = Path("/proc/meminfo")
+
+_OUTPUT_HINTS = {
+    "upper": ("upper",),
+    "mid": ("middle", "mid"),
+    "lower": ("lower",),
+    "line": ("macd",),
+    "signal": ("signal",),
+    "hist": ("hist",),
+    "k": ("slowk",),
+    "d": ("slowd",),
+}
 
 
 def _load_yaml_specs(folder: Path) -> list[FeatureSpec]:
@@ -73,10 +86,20 @@ def list_features() -> list[FeatureSpec]:
 
 
 def feature_signature(spec: FeatureSpec) -> str:
-    """Return a stable digest for a single feature definition."""
+    """Return a stable digest for a single feature definition.
+
+    Pure TA-Lib features are identified by their parameters (the upstream
+    library owns the implementation). Features Vega computes itself
+    additionally hash their own implementation source, so that changing the
+    formula changes ``feature_set_id`` instead of silently shipping different
+    numbers under the same identifier (D-H2).
+    """
     if spec.source == "talib":
         payload = json.dumps(spec.params or {}, sort_keys=True)
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        impl_digest = _impl_digest(str((spec.params or {}).get("func", "")).upper())
+        if impl_digest:
+            digest = hashlib.sha256(f"{digest}:{impl_digest}".encode("utf-8")).hexdigest()
     elif spec.source == "python" and spec.module:
         mod_name = spec.module.split(":", 1)[0].split(".")[-1]
         py_path = config.paths().custom_alpha_dir / f"{mod_name}.py"
@@ -102,6 +125,174 @@ def _safe_ratio(num: np.ndarray, den: np.ndarray, default: float = 0.0) -> np.nd
     return out
 
 
+def _eval_donchian(
+    output: str,
+    params: dict[str, Any],
+    o: np.ndarray,
+    h: np.ndarray,
+    l: np.ndarray,
+    c: np.ndarray,
+    v: np.ndarray,
+) -> np.ndarray:
+    """Donchian channel high/low and the normalized position inside it."""
+    period = int(params["timeperiod"])
+    high = np.asarray(talib.MAX(h, timeperiod=period), dtype=np.float64)
+    low = np.asarray(talib.MIN(l, timeperiod=period), dtype=np.float64)
+    if output == "high":
+        return high
+    if output == "low":
+        return low
+    if output == "pos":
+        return _safe_ratio(c - low, high - low, default=0.5)
+    raise ValueError(f"Unsupported Donchian output '{output}'")
+
+
+def _eval_vol_ratio(
+    output: str,
+    params: dict[str, Any],
+    o: np.ndarray,
+    h: np.ndarray,
+    l: np.ndarray,
+    c: np.ndarray,
+    v: np.ndarray,
+) -> np.ndarray:
+    """Current volume relative to its own moving average."""
+    period = int(params["timeperiod"])
+    return _safe_ratio(v, talib.SMA(v, timeperiod=period))
+
+
+def _eval_dist_ema(
+    output: str,
+    params: dict[str, Any],
+    o: np.ndarray,
+    h: np.ndarray,
+    l: np.ndarray,
+    c: np.ndarray,
+    v: np.ndarray,
+) -> np.ndarray:
+    """Distance from the moving average, expressed in ATR units."""
+    period = int(params["timeperiod"])
+    return _safe_ratio(
+        c - talib.EMA(c, timeperiod=period),
+        talib.ATR(h, l, c, timeperiod=period),
+    )
+
+
+def _eval_sep_ema(
+    output: str,
+    params: dict[str, Any],
+    o: np.ndarray,
+    h: np.ndarray,
+    l: np.ndarray,
+    c: np.ndarray,
+    v: np.ndarray,
+) -> np.ndarray:
+    """Fast/slow moving-average separation, expressed in ATR units."""
+    fast = int(params["fastperiod"])
+    slow = int(params["slowperiod"])
+    separation = talib.EMA(c, timeperiod=fast) - talib.EMA(c, timeperiod=slow)
+    return _safe_ratio(separation, talib.ATR(h, l, c, timeperiod=slow))
+
+
+def _eval_vol_regime(
+    output: str,
+    params: dict[str, Any],
+    o: np.ndarray,
+    h: np.ndarray,
+    l: np.ndarray,
+    c: np.ndarray,
+    v: np.ndarray,
+) -> np.ndarray:
+    """Short/long ATR ratio; 1.0 means the two volatility regimes match."""
+    short = int(params["shortperiod"])
+    long = int(params["longperiod"])
+    return _safe_ratio(
+        talib.ATR(h, l, c, timeperiod=short),
+        talib.ATR(h, l, c, timeperiod=long),
+        default=1.0,
+    )
+
+
+def _eval_roc_atr(
+    output: str,
+    params: dict[str, Any],
+    o: np.ndarray,
+    h: np.ndarray,
+    l: np.ndarray,
+    c: np.ndarray,
+    v: np.ndarray,
+) -> np.ndarray:
+    """N-bar return, expressed in ATR units."""
+    period = int(params["timeperiod"])
+    previous = np.full(len(c), np.nan, dtype=np.float64)
+    previous[period:] = c[:-period]
+    return _safe_ratio(c - previous, talib.ATR(h, l, c, timeperiod=period))
+
+
+#: Feature functions Vega computes itself rather than delegating to TA-Lib.
+#: Each implementation is a standalone function so that its source text can be
+#: hashed into ``feature_set_id`` (see :func:`_impl_digest`).
+_SPECIAL_IMPLS: dict[str, Any] = {
+    "DONCHIAN": _eval_donchian,
+    "VOL_RATIO": _eval_vol_ratio,
+    "DIST_EMA": _eval_dist_ema,
+    "SEP_EMA": _eval_sep_ema,
+    "VOL_REGIME": _eval_vol_regime,
+    "ROC_ATR": _eval_roc_atr,
+}
+
+_SPECIAL_FUNCS = frozenset(_SPECIAL_IMPLS)
+
+_IMPL_DIGEST_CACHE: dict[str, str] = {}
+
+
+def _impl_digest(func_name: str) -> str:
+    """Content digest of a Vega-side feature implementation ("" when not applicable)."""
+    if func_name not in _SPECIAL_IMPLS:
+        return ""
+    cached = _IMPL_DIGEST_CACHE.get(func_name)
+    if cached is not None:
+        return cached
+    impl = _SPECIAL_IMPLS[func_name]
+    try:
+        source = inspect.getsource(impl)
+    except (OSError, TypeError):
+        source = getattr(impl, "__qualname__", func_name)
+    digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+    _IMPL_DIGEST_CACHE[func_name] = digest
+    return digest
+
+
+def _eval_special_feature(
+    func_name: str,
+    feature_name: str,
+    output: str,
+    params: dict[str, Any],
+    o: np.ndarray,
+    h: np.ndarray,
+    l: np.ndarray,
+    c: np.ndarray,
+    v: np.ndarray,
+) -> np.ndarray:
+    impl = _SPECIAL_IMPLS.get(func_name)
+    if impl is None:
+        raise ValueError(f"Unsupported talib feature function '{func_name}' for {feature_name}")
+    return impl(output, params, o, h, l, c, v)
+
+
+def _select_abstract_output(
+    func: abstract.Function, outputs: Sequence[np.ndarray], alias: str, spec_name: str
+) -> np.ndarray:
+    if len(outputs) == 1:
+        return np.asarray(outputs[0], dtype=np.float64)
+    hints = _OUTPUT_HINTS.get(alias)
+    if hints is not None:
+        for index, name in enumerate(func.output_names):
+            if any(hint in str(name).lower() for hint in hints):
+                return np.asarray(outputs[index], dtype=np.float64)
+    raise ValueError(f"Unsupported talib output '{alias}' for {spec_name}")
+
+
 def _eval_talib_feature(
     spec: FeatureSpec,
     o: np.ndarray,
@@ -113,75 +304,34 @@ def _eval_talib_feature(
     params = dict(spec.params or {})
     func_name = str(params.pop("func", "")).upper()
     output = str(params.pop("output", ""))
-    if func_name == "EMA":
-        return np.asarray(talib.EMA(c, **params), dtype=np.float64)
-    if func_name == "SMA":
-        return np.asarray(talib.SMA(c, **params), dtype=np.float64)
-    if func_name == "RSI":
-        return np.asarray(talib.RSI(c, **params), dtype=np.float64)
-    if func_name == "ATR":
-        return np.asarray(talib.ATR(h, l, c, **params), dtype=np.float64)
-    if func_name == "ADX":
-        return np.asarray(talib.ADX(h, l, c, **params), dtype=np.float64)
+    if func_name in _SPECIAL_FUNCS:
+        return _eval_special_feature(func_name, spec.name, output, params, o, h, l, c, v)
+
     if func_name == "BBANDS":
         nbdev = float(params.pop("nbdev", 2.0))
-        upper, mid, lower = talib.BBANDS(
-            c, nbdevup=nbdev, nbdevdn=nbdev, matype=0, **params
-        )
-        if output == "upper":
-            return np.asarray(upper, dtype=np.float64)
-        if output == "mid":
-            return np.asarray(mid, dtype=np.float64)
-        if output == "lower":
-            return np.asarray(lower, dtype=np.float64)
+        params["nbdevup"] = nbdev
+        params["nbdevdn"] = nbdev
+    elif func_name == "STOCH":
+        params.setdefault("slowk_matype", 0)
+        params.setdefault("slowd_matype", 0)
+
+    func = abstract.Function(func_name)
+    func.set_parameters(**params)
+    input_names: list[str] = []
+    for value in func.input_names.values():
+        input_names.extend([value] if isinstance(value, str) else list(value))
+    quotes = {"open": o, "high": h, "low": l, "close": c, "volume": v}
+    raw = func({name: quotes[name] for name in input_names})
+    outputs = raw if isinstance(raw, (tuple, list)) else (raw,)
+
+    if func_name == "BBANDS" and output in ("width", "pctb"):
+        upper = _select_abstract_output(func, outputs, "upper", spec.name)
+        mid = _select_abstract_output(func, outputs, "mid", spec.name)
+        lower = _select_abstract_output(func, outputs, "lower", spec.name)
         if output == "width":
-            return _safe_ratio(np.asarray(upper - lower, dtype=np.float64), mid)
-        if output == "pctb":
-            return _safe_ratio(
-                c - lower, np.asarray(upper - lower, dtype=np.float64), default=0.5
-            )
-    if func_name == "DONCHIAN":
-        high = np.asarray(talib.MAX(h, **params), dtype=np.float64)
-        low = np.asarray(talib.MIN(l, **params), dtype=np.float64)
-        if output == "high":
-            return high
-        if output == "low":
-            return low
-        if output == "pos":
-            return _safe_ratio(c - low, high - low, default=0.5)
-    if func_name == "MACD":
-        line, signal, hist = talib.MACD(c, **params)
-        if output == "line":
-            return np.asarray(line, dtype=np.float64)
-        if output == "signal":
-            return np.asarray(signal, dtype=np.float64)
-        if output == "hist":
-            return np.asarray(hist, dtype=np.float64)
-    if func_name == "STOCH":
-        slow_k, slow_d = talib.STOCH(
-            h, l, c, slowk_matype=0, slowd_matype=0, **params
-        )
-        if output == "k":
-            return np.asarray(slow_k, dtype=np.float64)
-        if output == "d":
-            return np.asarray(slow_d, dtype=np.float64)
-    if func_name == "VOL_RATIO":
-        return _safe_ratio(v, np.asarray(talib.SMA(v, **params), dtype=np.float64))
-    if func_name == "NATR":
-        return np.asarray(talib.NATR(h, l, c, **params), dtype=np.float64)
-    if func_name == "CCI":
-        return np.asarray(talib.CCI(h, l, c, **params), dtype=np.float64)
-    if func_name == "WILLR":
-        return np.asarray(talib.WILLR(h, l, c, **params), dtype=np.float64)
-    if func_name == "ROC":
-        return np.asarray(talib.ROC(c, **params), dtype=np.float64)
-    if func_name == "PLUS_DI":
-        return np.asarray(talib.PLUS_DI(h, l, c, **params), dtype=np.float64)
-    if func_name == "MINUS_DI":
-        return np.asarray(talib.MINUS_DI(h, l, c, **params), dtype=np.float64)
-    if func_name == "MFI":
-        return np.asarray(talib.MFI(h, l, c, v, **params), dtype=np.float64)
-    raise ValueError(f"Unsupported talib feature function '{func_name}' for {spec.name}")
+            return _safe_ratio(upper - lower, mid)
+        return _safe_ratio(c - lower, upper - lower, default=0.5)
+    return _select_abstract_output(func, outputs, output, spec.name)
 
 
 def compute_table(
