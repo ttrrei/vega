@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import os
+import yaml
 import zipfile
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -8,7 +11,49 @@ import pandas as pd
 import pytest
 
 from vega import config, data, features, schema, store
-from vega.errors import BadPrice, BuildBusy, DuplicateFeature, FeaturesBuilding, UnitMismatch
+from vega.errors import BadPrice, BuildBusy, DuplicateFeature, FeaturesBuilding, NoData, UnitMismatch
+
+
+def _expected_specs() -> dict[str, tuple[str, int]]:
+    """Independently derived (unit, warmup) for every built-in feature."""
+    exp: dict[str, tuple[str, int]] = {}
+    for w in (6, 12, 24, 60, 120, 240, 288):
+        exp[f"ema_{w}"] = ("price", w - 1)
+        exp[f"sma_{w}"] = ("price", w - 1)
+    for w in (6, 12, 24, 60, 120):
+        exp[f"rsi_{w}"] = ("osc100", w)
+        exp[f"atr_{w}"] = ("price_delta", w)
+        exp[f"adx_{w}"] = ("osc100", 2 * w - 1)
+        exp[f"natr_{w}"] = ("pct", w)
+        exp[f"roc_{w}"] = ("pct", w)
+    for w in (12, 20, 24, 60):
+        for part in ("upper", "mid", "lower"):
+            exp[f"bb_{part}_{w}"] = ("price", w - 1)
+        for part in ("width", "pctb"):
+            exp[f"bb_{part}_{w}"] = ("ratio", w - 1)
+    for w in (12, 24, 48, 60, 120, 288):
+        exp[f"donchian_high_{w}"] = ("price", w - 1)
+        exp[f"donchian_low_{w}"] = ("price", w - 1)
+        exp[f"donchian_pos_{w}"] = ("ratio", w - 1)
+    for fast, slow, signal in ((12, 26, 9), (24, 52, 18)):
+        suffix = f"{fast}_{slow}_{signal}"
+        warmup = slow + signal - 2
+        for part in ("line", "signal", "hist"):
+            exp[f"macd_{part}_{suffix}"] = ("price_delta", warmup)
+    for fast_k, slow_k, slow_d in ((14, 3, 3), (24, 6, 3)):
+        suffix = f"{fast_k}_{slow_k}_{slow_d}"
+        warmup = fast_k + slow_k + slow_d - 3
+        exp[f"stoch_k_{suffix}"] = ("osc100", warmup)
+        exp[f"stoch_d_{suffix}"] = ("osc100", warmup)
+    for w in (12, 24, 60):
+        exp[f"cci_{w}"] = ("osc", w - 1)
+        exp[f"willr_{w}"] = ("osc100", w - 1)
+        exp[f"plus_di_{w}"] = ("osc100", w)
+        exp[f"minus_di_{w}"] = ("osc100", w)
+        exp[f"vol_ratio_{w}"] = ("ratio", w - 1)
+    for w in (14, 24, 60):
+        exp[f"mfi_{w}"] = ("osc100", w)
+    return exp
 
 
 def _make_bars_df(n: int = 200, *, start: str = "2024-01-02T00:00:00Z") -> pd.DataFrame:
@@ -144,12 +189,9 @@ def test_build_all_atomic_publish_lock_and_rollback(tmp_path: Path, monkeypatch:
         features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=reg)
     lock.unlink()
 
-    # Build failure keeps the published pointer and the published bytes untouched
-    def _boom(*args, **kwargs):
-        raise RuntimeError("boom during build")
-
-    monkeypatch.setattr(features, "compute_table", _boom)
-    with pytest.raises(RuntimeError, match="boom"):
+    # A worker-side failure keeps the published pointer and bytes untouched.
+    (config.paths().data_1h / "EUR_USD.parquet").unlink()
+    with pytest.raises(NoData, match="No data file"):
         features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=reg)
 
     m = store.manifest(split=store.Split.RESEARCH)
@@ -167,35 +209,44 @@ def test_build_all_atomic_publish_lock_and_rollback(tmp_path: Path, monkeypatch:
         store.read_features("EUR_USD", 5, split=store.Split.RESEARCH)
 
 
-def test_builtin_25_indicators_inventory_units_and_schema_linkage() -> None:
+def test_builtin_registry_matches_yaml_units_and_schema_linkage() -> None:
     reg = features.list_features()
-    windows = (6, 12, 24, 60, 120)
-    expected_specs: dict[str, tuple[str, int]] = {}
-    for w in windows:
-        expected_specs[f"ema_{w}"] = ("price", w - 1)
-        expected_specs[f"sma_{w}"] = ("price", w - 1)
-        expected_specs[f"rsi_{w}"] = ("osc100", w)
-        expected_specs[f"atr_{w}"] = ("price_delta", w)
-        expected_specs[f"adx_{w}"] = ("osc100", 2 * w - 1)
-
+    expected = _expected_specs()
     by_name = {s.name: s for s in reg}
-    assert set(by_name) == set(expected_specs)
-    assert len(reg) == 25
+    assert len(expected) == 105
+    assert set(by_name) == set(expected)
 
-    allowed_units = {"price", "price_delta", "osc100", "bool"}
-    for name, (exp_unit, exp_warmup) in expected_specs.items():
+    yaml_path = config.builtin_features_dir() / "builtin_talib.yaml"
+    raw = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    yaml_names = [str(item["name"]) for item in raw["features"]]
+    assert len(yaml_names) == len(set(yaml_names))
+    assert set(yaml_names) == set(by_name)
+    yaml_by_name = {str(item["name"]): item for item in raw["features"]}
+
+    allowed_units = {"price", "price_delta", "osc100", "osc", "pct", "ratio", "bool"}
+    assert schema.SCALE_DEPENDENT_UNITS == {"price", "price_delta"}
+    for name, (exp_unit, exp_warmup) in expected.items():
         spec = by_name[name]
-        assert spec.source == "talib"
-        assert spec.timeframe == "both"
-        assert spec.kind == "value"
+        item = yaml_by_name[name]
+        assert spec.source == item["source"] == "talib"
+        assert spec.timeframe == item["timeframe"] == "both"
+        assert spec.kind == item["kind"] == "value"
+        assert spec.unit == item["unit"] == exp_unit
         assert spec.unit in allowed_units
-        assert spec.unit == exp_unit
-        assert spec.warmup_bars == exp_warmup
-        assert spec.enabled is True
+        assert spec.warmup_bars == item["warmup_bars"] == exp_warmup
+        assert spec.enabled is True and item.get("enabled", True) is True
         assert spec.description.strip() != ""
 
+    # The original 25 core features keep their exact definitions.
+    for w in (6, 12, 24, 60, 120):
+        assert (by_name[f"ema_{w}"].unit, by_name[f"ema_{w}"].warmup_bars) == ("price", w - 1)
+        assert (by_name[f"sma_{w}"].unit, by_name[f"sma_{w}"].warmup_bars) == ("price", w - 1)
+        assert (by_name[f"rsi_{w}"].unit, by_name[f"rsi_{w}"].warmup_bars) == ("osc100", w)
+        assert (by_name[f"atr_{w}"].unit, by_name[f"atr_{w}"].warmup_bars) == ("price_delta", w)
+        assert (by_name[f"adx_{w}"].unit, by_name[f"adx_{w}"].warmup_bars) == ("osc100", 2 * w - 1)
+
     valid_yaml = """
-name: r1_4_unit_check
+name: r2_wide_table_unit_check
 timeframe_minutes: 5
 hypothesis:
   long:
@@ -207,8 +258,8 @@ entry:
     all:
       - {feature: close, op: gt, ref: ema_12}
       - {feature: rsi_12, op: lt, value: 30}
-      - {feature: adx_24, op: gte, value: 25}
-      - {feature: atr_6, op: lt, ref: atr_24}
+      - {feature: bb_width_20, op: gt, ref: donchian_pos_48}
+      - {feature: natr_12, op: lt, ref: roc_60}
   short: null
 exit:
   long:
@@ -217,25 +268,26 @@ exit:
   short: null
 """
     parsed = schema.parse(valid_yaml, reg)
-    assert parsed.name == "r1_4_unit_check"
+    assert parsed.name == "r2_wide_table_unit_check"
 
     # Cross-unit and constant-vs-scale-dependent comparisons must fail with UnitMismatch
     for bad_leaf in (
         "{feature: ema_12, op: gt, value: 1.1}",
         "{feature: atr_12, op: gt, value: 0.001}",
+        "{feature: macd_line_12_26_9, op: gt, value: 0.01}",
         "{feature: close, op: gt, ref: atr_12}",
         "{feature: rsi_12, op: gt, ref: atr_12}",
-        "{feature: ema_12, op: gt, ref: rsi_12}",
+        "{feature: bb_width_20, op: gt, ref: natr_12}",
     ):
         bad_yaml = valid_yaml.replace("{feature: close, op: gt, ref: ema_12}", bad_leaf)
         with pytest.raises(UnitMismatch):
             schema.parse(bad_yaml, reg)
 
 
-def test_builtin_all_25_indicators_warmup_prefix_invariance_and_mid_only() -> None:
+def test_builtin_all_features_warmup_prefix_invariance_and_mid_only() -> None:
     reg = features.list_features()
-    assert len(reg) == 25
-    bars = _make_bars_df(300)
+    assert len(reg) == 105
+    bars = _make_bars_df(400)
     feats = features.compute_table(bars, reg, tf=5)
 
     for spec in reg:
@@ -243,7 +295,7 @@ def test_builtin_all_25_indicators_warmup_prefix_invariance_and_mid_only() -> No
         assert np.all(np.isnan(arr[: spec.warmup_bars])), f"{spec.name} warmup NaN mismatch"
         assert np.all(np.isfinite(arr[spec.warmup_bars :])), f"{spec.name} non-finite after warmup"
 
-    for k in (50, 150, 260, 299):
+    for k in (100, 250, 350, 399):
         trunc = features.compute_table(bars.iloc[:k].reset_index(drop=True), reg, tf=5)
         for spec in reg:
             np.testing.assert_allclose(
@@ -273,3 +325,85 @@ def test_builtin_all_25_indicators_warmup_prefix_invariance_and_mid_only() -> No
             feats[spec.name].to_numpy(),
             feats_mid_only[spec.name].to_numpy(),
         )
+
+
+def test_ratio_features_handle_zero_denominators() -> None:
+    bars = _make_bars_df(80)
+    bars["mid_o"] = 1.2
+    bars["mid_h"] = 1.2
+    bars["mid_l"] = 1.2
+    bars["mid_c"] = 1.2
+    bars["volume"] = 0
+    reg = features.list_features()
+    feats = features.compute_table(bars, reg, tf=5)
+    for name in ("bb_width_12", "bb_pctb_12", "donchian_pos_12", "vol_ratio_12"):
+        arr = feats[name].to_numpy(dtype=np.float64)
+        warmup = {s.name: s.warmup_bars for s in reg}[name]
+        assert np.all(np.isnan(arr[:warmup]))
+        assert np.all(np.isfinite(arr[warmup:])), name
+
+
+def test_read_bars_forwards_connection_resource_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _ingest_fixture(tmp_path)
+    calls: list[dict[str, object]] = []
+    original = store.catalog.open_catalog
+
+    def _spy(*args, **kwargs):
+        calls.append(dict(kwargs))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(store.catalog, "open_catalog", _spy)
+
+    store.read_bars(
+        "EUR_USD", 5, split=store.Split.PREP, _token=store._PREP_TOKEN,
+        threads=1, memory_limit="1GB",
+    )
+    assert calls[0] == {"threads": 1, "memory_limit": "1GB"}
+
+    calls.clear()
+    store.read_bars("EUR_USD", 5, split=store.Split.PREP, _token=store._PREP_TOKEN)
+    assert calls[0] == {"threads": None, "memory_limit": None}
+
+
+def test_build_all_worker_count_adapts_to_cpu_and_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(features.os, "cpu_count", lambda: 3)
+    assert features._worker_count() == 3
+    cfg_path = config.paths().root / "config.yml"
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(
+        "paths:\n  home: .\nduckdb:\n  threads: 2\n  memory_limit: 1GB\n",
+        encoding="utf-8",
+    )
+    assert features._worker_count() == 2
+
+
+def test_build_all_worker_failure_rolls_back_in_multiprocess(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _ingest_fixture(tmp_path)
+    monkeypatch.setattr(features.os, "cpu_count", lambda: 2)
+    reg = [f for f in features.list_features() if f.name in {"ema_12", "sma_24"}]
+
+    pools: list[int] = []
+    real_pool = ProcessPoolExecutor
+
+    def _pool(max_workers=None, **kwargs):
+        pools.append(int(max_workers))
+        return real_pool(max_workers=max_workers, **kwargs)
+
+    monkeypatch.setattr(features, "ProcessPoolExecutor", _pool)
+
+    rep = features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=reg)
+    assert pools == [2]
+    pointer_bytes = config.paths().features_current.read_bytes()
+    old_bytes = (config.paths().features_generations / rep["generation_id"] / "5m" / "EUR_USD.parquet").read_bytes()
+
+    # A genuine worker-side failure: the 1h parquet vanishes after the manifest was published.
+    (config.paths().data_1h / "EUR_USD.parquet").unlink()
+    with pytest.raises(NoData, match="No data file"):
+        features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=reg)
+
+    assert config.paths().features_current.read_bytes() == pointer_bytes
+    assert (config.paths().features_generations / rep["generation_id"] / "5m" / "EUR_USD.parquet").read_bytes() == old_bytes
+    assert not (config.paths().features_generations / "g0002").exists()
+    assert not config.paths().features_lock.exists()

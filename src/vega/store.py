@@ -116,6 +116,8 @@ def _read_layer_parquet(
     is_features: bool,
     columns: Sequence[str] | None = None,
     _token: Any = None,
+    threads: int | None = None,
+    memory_limit: str | None = None,
 ) -> pd.DataFrame:
     _check_split_access(split, _token)
     layout = config.paths()
@@ -148,7 +150,9 @@ def _read_layer_parquet(
     # Prefer read-only DuckDB catalog view for RESEARCH when catalog exists
     view_name = f"{'features' if is_features else 'ohlcv'}_{'5m' if tf == 5 else '1h'}"
     if split == Split.RESEARCH and layout.catalog.is_file():
-        con = catalog.open_catalog(layout.catalog, read_only=True)
+        con = catalog.open_catalog(
+            layout.catalog, read_only=True, threads=threads, memory_limit=memory_limit
+        )
         try:
             view_row = con.execute(
                 "SELECT sql FROM duckdb_views() WHERE view_name = ?",
@@ -173,7 +177,7 @@ def _read_layer_parquet(
             con.close()
 
     # Fallback direct parquet read via in-memory DuckDB with UTC + RESEARCH filter pushdown
-    con = catalog.open_catalog(":memory:")
+    con = catalog.open_catalog(":memory:", threads=threads, memory_limit=memory_limit)
     try:
         escaped = str(fpath).replace("'", "''")
         select_clause = _build_select_clause(con, f"SELECT * FROM read_parquet('{escaped}')", projected)
@@ -199,9 +203,23 @@ def read_bars(
     split: Split | str = Split.RESEARCH,
     *,
     _token: Any = None,
+    threads: int | None = None,
+    memory_limit: str | None = None,
 ) -> pd.DataFrame:
-    """Read OHLCV bars for an instrument within the allowed split."""
-    return _read_layer_parquet(inst, tf, _normalize_split(split), is_features=False, _token=_token)
+    """Read OHLCV bars for an instrument within the allowed split.
+
+    ``threads``/``memory_limit`` override DuckDB connection limits; callers
+    running many readers concurrently should pass small explicit values.
+    """
+    return _read_layer_parquet(
+        inst,
+        tf,
+        _normalize_split(split),
+        is_features=False,
+        _token=_token,
+        threads=threads,
+        memory_limit=memory_limit,
+    )
 
 
 def read_features(

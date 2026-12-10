@@ -284,3 +284,743 @@ features:
       func: ADX
       timeperiod: 120
     description: "120-period Average Directional Movement Index of mid prices"
+
+  # Long-period moving averages (mid_c)
+  - name: ema_240
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 239
+    enabled: true
+    params: {func: EMA, timeperiod: 240}
+    description: "240-period exponential moving average of mid close"
+  - name: ema_288
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 287
+    enabled: true
+    params: {func: EMA, timeperiod: 288}
+    description: "288-period exponential moving average of mid close"
+  - name: sma_240
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 239
+    enabled: true
+    params: {func: SMA, timeperiod: 240}
+    description: "240-period simple moving average of mid close"
+  - name: sma_288
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 287
+    enabled: true
+    params: {func: SMA, timeperiod: 288}
+    description: "288-period simple moving average of mid close"
+
+  # Bollinger bands (mid_c, nbdev=2.0)
+  - name: bb_upper_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 11
+    enabled: true
+    params: {func: BBANDS, timeperiod: 12, nbdev: 2.0, output: upper}
+    description: "12-period Bollinger upper band of mid close"
+  - name: bb_mid_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 11
+    enabled: true
+    params: {func: BBANDS, timeperiod: 12, nbdev: 2.0, output: mid}
+    description: "12-period Bollinger middle band of mid close"
+  - name: bb_lower_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 11
+    enabled: true
+    params: {func: BBANDS, timeperiod: 12, nbdev: 2.0, output: lower}
+    description: "12-period Bollinger lower band of mid close"
+  - name: bb_width_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 11
+    enabled: true
+    params: {func: BBANDS, timeperiod: 12, nbdev: 2.0, output: width}
+    description: "12-period Bollinger band width divided by middle band"
+  - name: bb_pctb_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 11
+    enabled: true
+    params: {func: BBANDS, timeperiod: 12, nbdev: 2.0, output: pctb}
+    description: "12-period Bollinger percent B of mid close"
+  - name: bb_upper_20
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 19
+    enabled: true
+    params: {func: BBANDS, timeperiod: 20, nbdev: 2.0, output: upper}
+    description: "20-period Bollinger upper band of mid close"
+  - name: bb_mid_20
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 19
+    enabled: true
+    params: {func: BBANDS, timeperiod: 20, nbdev: 2.0, output: mid}
+    description: "20-period Bollinger middle band of mid close"
+  - name: bb_lower_20
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 19
+    enabled: true
+    params: {func: BBANDS, timeperiod: 20, nbdev: 2.0, output: lower}
+    description: "20-period Bollinger lower band of mid close"
+  - name: bb_width_20
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 19
+    enabled: true
+    params: {func: BBANDS, timeperiod: 20, nbdev: 2.0, output: width}
+    description: "20-period Bollinger band width divided by middle band"
+  - name: bb_pctb_20
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 19
+    enabled: true
+    params: {func: BBANDS, timeperiod: 20, nbdev: 2.0, output: pctb}
+    description: "20-period Bollinger percent B of mid close"
+  - name: bb_upper_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 23
+    enabled: true
+    params: {func: BBANDS, timeperiod: 24, nbdev: 2.0, output: upper}
+    description: "24-period Bollinger upper band of mid close"
+  - name: bb_mid_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 23
+    enabled: true
+    params: {func: BBANDS, timeperiod: 24, nbdev: 2.0, output: mid}
+    description: "24-period Bollinger middle band of mid close"
+  - name: bb_lower_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 23
+    enabled: true
+    params: {func: BBANDS, timeperiod: 24, nbdev: 2.0, output: lower}
+    description: "24-period Bollinger lower band of mid close"
+  - name: bb_width_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 23
+    enabled: true
+    params: {func: BBANDS, timeperiod: 24, nbdev: 2.0, output: width}
+    description: "24-period Bollinger band width divided by middle band"
+  - name: bb_pctb_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 23
+    enabled: true
+    params: {func: BBANDS, timeperiod: 24, nbdev: 2.0, output: pctb}
+    description: "24-period Bollinger percent B of mid close"
+  - name: bb_upper_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 59
+    enabled: true
+    params: {func: BBANDS, timeperiod: 60, nbdev: 2.0, output: upper}
+    description: "60-period Bollinger upper band of mid close"
+  - name: bb_mid_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 59
+    enabled: true
+    params: {func: BBANDS, timeperiod: 60, nbdev: 2.0, output: mid}
+    description: "60-period Bollinger middle band of mid close"
+  - name: bb_lower_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 59
+    enabled: true
+    params: {func: BBANDS, timeperiod: 60, nbdev: 2.0, output: lower}
+    description: "60-period Bollinger lower band of mid close"
+  - name: bb_width_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 59
+    enabled: true
+    params: {func: BBANDS, timeperiod: 60, nbdev: 2.0, output: width}
+    description: "60-period Bollinger band width divided by middle band"
+  - name: bb_pctb_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 59
+    enabled: true
+    params: {func: BBANDS, timeperiod: 60, nbdev: 2.0, output: pctb}
+    description: "60-period Bollinger percent B of mid close"
+
+  # Donchian channels (mid_h/mid_l/mid_c)
+  - name: donchian_high_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 11
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 12, output: high}
+    description: "12-period Donchian channel upper bound of mid high"
+  - name: donchian_low_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 11
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 12, output: low}
+    description: "12-period Donchian channel lower bound of mid low"
+  - name: donchian_pos_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 11
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 12, output: pos}
+    description: "12-period mid close position within Donchian channel"
+  - name: donchian_high_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 23
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 24, output: high}
+    description: "24-period Donchian channel upper bound of mid high"
+  - name: donchian_low_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 23
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 24, output: low}
+    description: "24-period Donchian channel lower bound of mid low"
+  - name: donchian_pos_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 23
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 24, output: pos}
+    description: "24-period mid close position within Donchian channel"
+  - name: donchian_high_48
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 47
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 48, output: high}
+    description: "48-period Donchian channel upper bound of mid high"
+  - name: donchian_low_48
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 47
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 48, output: low}
+    description: "48-period Donchian channel lower bound of mid low"
+  - name: donchian_pos_48
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 47
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 48, output: pos}
+    description: "48-period mid close position within Donchian channel"
+  - name: donchian_high_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 59
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 60, output: high}
+    description: "60-period Donchian channel upper bound of mid high"
+  - name: donchian_low_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 59
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 60, output: low}
+    description: "60-period Donchian channel lower bound of mid low"
+  - name: donchian_pos_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 59
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 60, output: pos}
+    description: "60-period mid close position within Donchian channel"
+  - name: donchian_high_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 119
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 120, output: high}
+    description: "120-period Donchian channel upper bound of mid high"
+  - name: donchian_low_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 119
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 120, output: low}
+    description: "120-period Donchian channel lower bound of mid low"
+  - name: donchian_pos_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 119
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 120, output: pos}
+    description: "120-period mid close position within Donchian channel"
+  - name: donchian_high_288
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 287
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 288, output: high}
+    description: "288-period Donchian channel upper bound of mid high"
+  - name: donchian_low_288
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price
+    warmup_bars: 287
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 288, output: low}
+    description: "288-period Donchian channel lower bound of mid low"
+  - name: donchian_pos_288
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 287
+    enabled: true
+    params: {func: DONCHIAN, timeperiod: 288, output: pos}
+    description: "288-period mid close position within Donchian channel"
+
+  # Normalized ATR (mid_h/l/c)
+  - name: natr_6
+    source: talib
+    timeframe: both
+    kind: value
+    unit: pct
+    warmup_bars: 6
+    enabled: true
+    params: {func: NATR, timeperiod: 6}
+    description: "6-period normalized average true range in percent of mid close"
+  - name: natr_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: pct
+    warmup_bars: 12
+    enabled: true
+    params: {func: NATR, timeperiod: 12}
+    description: "12-period normalized average true range in percent of mid close"
+  - name: natr_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: pct
+    warmup_bars: 24
+    enabled: true
+    params: {func: NATR, timeperiod: 24}
+    description: "24-period normalized average true range in percent of mid close"
+  - name: natr_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: pct
+    warmup_bars: 60
+    enabled: true
+    params: {func: NATR, timeperiod: 60}
+    description: "60-period normalized average true range in percent of mid close"
+  - name: natr_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: pct
+    warmup_bars: 120
+    enabled: true
+    params: {func: NATR, timeperiod: 120}
+    description: "120-period normalized average true range in percent of mid close"
+
+  # MACD (mid_c)
+  - name: macd_line_12_26_9
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price_delta
+    warmup_bars: 33
+    enabled: true
+    params: {func: MACD, fastperiod: 12, slowperiod: 26, signalperiod: 9, output: line}
+    description: "MACD(12,26,9) line of mid close"
+  - name: macd_signal_12_26_9
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price_delta
+    warmup_bars: 33
+    enabled: true
+    params: {func: MACD, fastperiod: 12, slowperiod: 26, signalperiod: 9, output: signal}
+    description: "MACD(12,26,9) signal line of mid close"
+  - name: macd_hist_12_26_9
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price_delta
+    warmup_bars: 33
+    enabled: true
+    params: {func: MACD, fastperiod: 12, slowperiod: 26, signalperiod: 9, output: hist}
+    description: "MACD(12,26,9) histogram of mid close"
+  - name: macd_line_24_52_18
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price_delta
+    warmup_bars: 68
+    enabled: true
+    params: {func: MACD, fastperiod: 24, slowperiod: 52, signalperiod: 18, output: line}
+    description: "MACD(24,52,18) line of mid close"
+  - name: macd_signal_24_52_18
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price_delta
+    warmup_bars: 68
+    enabled: true
+    params: {func: MACD, fastperiod: 24, slowperiod: 52, signalperiod: 18, output: signal}
+    description: "MACD(24,52,18) signal line of mid close"
+  - name: macd_hist_24_52_18
+    source: talib
+    timeframe: both
+    kind: value
+    unit: price_delta
+    warmup_bars: 68
+    enabled: true
+    params: {func: MACD, fastperiod: 24, slowperiod: 52, signalperiod: 18, output: hist}
+    description: "MACD(24,52,18) histogram of mid close"
+
+  # Stochastic oscillator (mid_h/l/c)
+  - name: stoch_k_14_3_3
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 17
+    enabled: true
+    params: {func: STOCH, fastk_period: 14, slowk_period: 3, slowd_period: 3, output: k}
+    description: "Stochastic(14,3,3) slow K of mid prices"
+  - name: stoch_d_14_3_3
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 17
+    enabled: true
+    params: {func: STOCH, fastk_period: 14, slowk_period: 3, slowd_period: 3, output: d}
+    description: "Stochastic(14,3,3) slow D of mid prices"
+  - name: stoch_k_24_6_3
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 30
+    enabled: true
+    params: {func: STOCH, fastk_period: 24, slowk_period: 6, slowd_period: 3, output: k}
+    description: "Stochastic(24,6,3) slow K of mid prices"
+  - name: stoch_d_24_6_3
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 30
+    enabled: true
+    params: {func: STOCH, fastk_period: 24, slowk_period: 6, slowd_period: 3, output: d}
+    description: "Stochastic(24,6,3) slow D of mid prices"
+
+  # CCI / Williams %R (mid_h/l/c)
+  - name: cci_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc
+    warmup_bars: 11
+    enabled: true
+    params: {func: CCI, timeperiod: 12}
+    description: "12-period Commodity Channel Index of mid prices"
+  - name: cci_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc
+    warmup_bars: 23
+    enabled: true
+    params: {func: CCI, timeperiod: 24}
+    description: "24-period Commodity Channel Index of mid prices"
+  - name: cci_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc
+    warmup_bars: 59
+    enabled: true
+    params: {func: CCI, timeperiod: 60}
+    description: "60-period Commodity Channel Index of mid prices"
+  - name: willr_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 11
+    enabled: true
+    params: {func: WILLR, timeperiod: 12}
+    description: "12-period Williams %R of mid prices"
+  - name: willr_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 23
+    enabled: true
+    params: {func: WILLR, timeperiod: 24}
+    description: "24-period Williams %R of mid prices"
+  - name: willr_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 59
+    enabled: true
+    params: {func: WILLR, timeperiod: 60}
+    description: "60-period Williams %R of mid prices"
+
+  # Rate of change (mid_c)
+  - name: roc_6
+    source: talib
+    timeframe: both
+    kind: value
+    unit: pct
+    warmup_bars: 6
+    enabled: true
+    params: {func: ROC, timeperiod: 6}
+    description: "6-period rate of change of mid close in percent"
+  - name: roc_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: pct
+    warmup_bars: 12
+    enabled: true
+    params: {func: ROC, timeperiod: 12}
+    description: "12-period rate of change of mid close in percent"
+  - name: roc_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: pct
+    warmup_bars: 24
+    enabled: true
+    params: {func: ROC, timeperiod: 24}
+    description: "24-period rate of change of mid close in percent"
+  - name: roc_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: pct
+    warmup_bars: 60
+    enabled: true
+    params: {func: ROC, timeperiod: 60}
+    description: "60-period rate of change of mid close in percent"
+  - name: roc_120
+    source: talib
+    timeframe: both
+    kind: value
+    unit: pct
+    warmup_bars: 120
+    enabled: true
+    params: {func: ROC, timeperiod: 120}
+    description: "120-period rate of change of mid close in percent"
+
+  # Directional movement indicators (mid_h/l/c)
+  - name: plus_di_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 12
+    enabled: true
+    params: {func: PLUS_DI, timeperiod: 12}
+    description: "12-period positive directional indicator of mid prices"
+  - name: minus_di_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 12
+    enabled: true
+    params: {func: MINUS_DI, timeperiod: 12}
+    description: "12-period negative directional indicator of mid prices"
+  - name: plus_di_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 24
+    enabled: true
+    params: {func: PLUS_DI, timeperiod: 24}
+    description: "24-period positive directional indicator of mid prices"
+  - name: minus_di_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 24
+    enabled: true
+    params: {func: MINUS_DI, timeperiod: 24}
+    description: "24-period negative directional indicator of mid prices"
+  - name: plus_di_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 60
+    enabled: true
+    params: {func: PLUS_DI, timeperiod: 60}
+    description: "60-period positive directional indicator of mid prices"
+  - name: minus_di_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 60
+    enabled: true
+    params: {func: MINUS_DI, timeperiod: 60}
+    description: "60-period negative directional indicator of mid prices"
+
+  # Money flow index and volume ratio (mid_h/l/c + volume)
+  - name: mfi_14
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 14
+    enabled: true
+    params: {func: MFI, timeperiod: 14}
+    description: "14-period money flow index of mid prices and volume"
+  - name: mfi_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 24
+    enabled: true
+    params: {func: MFI, timeperiod: 24}
+    description: "24-period money flow index of mid prices and volume"
+  - name: mfi_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: osc100
+    warmup_bars: 60
+    enabled: true
+    params: {func: MFI, timeperiod: 60}
+    description: "60-period money flow index of mid prices and volume"
+  - name: vol_ratio_12
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 11
+    enabled: true
+    params: {func: VOL_RATIO, timeperiod: 12}
+    description: "12-period volume divided by its simple moving average"
+  - name: vol_ratio_24
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 23
+    enabled: true
+    params: {func: VOL_RATIO, timeperiod: 24}
+    description: "24-period volume divided by its simple moving average"
+  - name: vol_ratio_60
+    source: talib
+    timeframe: both
+    kind: value
+    unit: ratio
+    warmup_bars: 59
+    enabled: true
+    params: {func: VOL_RATIO, timeperiod: 60}
+    description: "60-period volume divided by its simple moving average"

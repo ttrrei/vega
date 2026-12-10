@@ -1,4 +1,4 @@
-# Vega 接口定义（v0.2.24）
+# Vega 接口定义（v0.2.26）
 
 > 本文件是**各步骤、各接口、各功能的唯一定义**。规格（做什么）见 `requirements.md`；这里定"怎么接"。
 > 标记：**【定】**＝规格或你已决定；**【建议】**＝我的提议；**【待定】**＝需要你拍板，集中在 §9，每条都带默认建议，回复"按建议"即可。
@@ -125,7 +125,7 @@ OP   := eq | ne | gt | gte | lt | lte                    # kind=bool 的特征�
 - **不含时间窗口算子**（`held_for`/`within`/`after_event`）【定，D1】：需要"连续 N 根""最近 N 根内出现过"这类逻辑时，在 R3 通过独立 AI 工作流生成 `alpha/<name>.py` 并经 `features.admit` 注册为特征（严禁在 YAML 中嵌代码）。这类键出现即 `UnknownKey`。
 - **不含**止损、止盈、超时、`execution` 块、任何成本字段：出现即 `ForbiddenField`，消息写明原因（2% 止损是引擎常量，成本为零）【定，D10；规格 §5.1 已删 `execution`】。以后若测量滑点，作为全局配置统一应用于所有候选，不做成策略字段。
 - 未列出的键 → `UnknownKey`。至少启用一个入场方向。
-- **`unit=price`（价格水平，含 `open/high/low/close`、`ema_*`、`sma_*`）与 `unit=price_delta`（价格差幅，如 `atr_*`）等量纲相关特征只许用 `ref` 与同 unit 的列比较，不许与常量比较**，违反 → `UnitMismatch`。原因：21 个标的价格量纲相差数万倍（§0），`close > 1.1` 或 `atr_12 > 0.001` 对 BTC 毫无意义。需要常量阈值时，用无量纲的特征（如以 ATR 为单位的距离、0–100 的振荡指标 `osc100`、0–1 的比率）【建议，由标的构成核对得出】。
+- **`unit=price`（价格水平，含 `open/high/low/close`、`ema_*`、`sma_*`）与 `unit=price_delta`（价格差幅，如 `atr_*`）等量纲相关特征只许用 `ref` 与同 unit 的列比较，不许与常量比较**，违反 → `UnitMismatch`。原因：21 个标的价格量纲相差数万倍（§0），`close > 1.1` 或 `atr_12 > 0.001` 对 BTC 毫无意义。需要常量阈值时，用无量纲的特征（如以 ATR 为单位的距离、0–100 的振荡指标 `osc100`、0–1 的比率）【建议，由标的构成核对得出】。内置特征完整 unit 集合为 `price`/`price_delta`/`osc100`/`osc`/`pct`/`ratio`（另有保留的 `bool`）；其中只有 `price`/`price_delta` 是量纲相关的，`osc`/`pct`/`ratio` 可与常量比较，但 `ref` 两侧 unit 必须相同。
 - `hypothesis.<side>` 与 `entry.<side>` 同时启用或同时为 null，两个字段非空。**程序只验证非空与引用，验证不了声明是否真对应 `exit` 条件**（例如把 `close > 0` 写成 exit、再配一段结构说明，也能通过 schema）。这一点靠人在冻结前核对（§4.14 `confirmed_structure`），并靠 `risk.by_reason`（各退出原因的笔数、占比、`median_bars_held`）暴露：退出几乎都发生在第 1–2 根的策略值得怀疑【评审 F18】。
 - **严格加载**【建议，借自 Lyra】：拒绝重复键、YAML 锚点/别名、`NaN/Inf`、嵌套深度 >16、文件 >32KB；所有错误带 YAML 路径（如 `entry.long.all[1].feature`）。
 - **`parse` 的错误码与路径约定**【独立验证任务 1 样例后裁决，v0.2.12】
@@ -361,13 +361,14 @@ llm: { provider: gemini, api_key: ... }   # R4′ 单 Track loop 使用，秘密
 
 ```
 Split = RESEARCH | HOLDOUT | PREP           RESEARCH_START = 2020-01-01T00:00:00Z，RESEARCH_END = 2026-01-01T00:00Z（不含；两个常量都只在 `store.py` 定义，其他模块不得再出现这两个字面量）
-read_bars(inst, tf, split=RESEARCH, *, _token=None)     -> Bars
+read_bars(inst, tf, split=RESEARCH, *, _token=None, threads=None, memory_limit=None) -> Bars
 read_features(inst, tf, split=RESEARCH, *, columns=None, _token=None) -> Features
 list_instruments(split=RESEARCH) -> list[str]           # 以 data/5m/*.parquet 为准
 manifest(split=RESEARCH) -> {feature_set_id, data_id, state, source_data_id, data:{inst:{rows,first,last}}}   # 只读 `data/_ingest_manifest.json`，**不加载任何行情**；`data` 的 `rows/first/last` 只含研究区间
 coverage(window) -> Coverage
 ```
 - **实现**【建议】：研究读取经 `catalog.open_catalog(read_only=True)` 的视图（特征视图校验其 SQL 指向当前已发布 generation），时间裁剪由 SQL 下推。`columns` 不为 `None` 时只读取 `time` + 必要报价列（`volume`、`n_bars`、`mid_*`、`bid_*`、`ask_*`）+ 请求特征列（去重保序，缺失列抛 `MissingColumns`；视图路径与直读 parquet 路径均需支持）；`columns=None` 保持全列返回。
+- **连接资源参数**【v0.2.26】：`read_bars` 的 `threads`/`memory_limit` 与 `_read_layer_parquet` 同名参数原样透传给 `catalog.open_catalog`（视图路径与直读 parquet 路径均是）；不传时仍走 §3 的全局配置回退。`features.build_all` 的子进程显式传 `threads=1, memory_limit="1GB"`，防止按配置开 12 线程的大连接造成超订。
 - **`RESEARCH`**：只返回 `time < RESEARCH_END` 的行。`manifest`、`list_instruments`、`coverage` 同样只统计研究行，不泄露留出段的行数与首尾时间【评审 F02】。
 - **`HOLDOUT`**：必须带 `holdout.verify` 签发的 `_token`，否则 `HoldoutLocked`。token **绑定冻结清单里的窗口 `[start, end)` 与标的池，单次使用**；读取范围是 `[start − 1 天, end)`，左侧 1 天只为让 1h 滞后与特征预热有值。`runner` 随后把 bars 与 signals **裁到 `[start, end)` 再交给 `simulate`**，所以窗口外的报价不会用于成交或平仓（§4.9）【评审 F01】。
 - **`PREP`**：全期行，仅 `features.build_all` 与 `data.audit` 可用（AST 白名单，§5），读出的内容只落盘或只出诊断，**不返回给研究侧**。**哨兵令牌守卫（D-H3）**：`store` 内部持有一个私有哨兵令牌，只有 `features` 持有；外部调用 `store.read_*(split=PREP)` 一律抛 `PrepLocked`，`runner.run` 拒绝 PREP。全量构建不会把留出信息带进研究特征：特征都是因果的，研究期的取值不受之后行情影响（前缀不变性门禁保证）。
@@ -380,11 +381,12 @@ coverage(window) -> Coverage
 | :--- | :-: | :--- | :--- |
 | `registry` | ⬜ | `list_features() -> list[FeatureSpec]` | 分别读取仓库内内置特征索引与 `VEGA_HOME` 下自定义特征索引（`features/*.yaml`，自定义特征源码 `alpha/*.py` 存仓库外供 OCI 备份，见 §0.1）。`FeatureSpec{name, source(talib\|python\|builtin), timeframe(5\|60\|both), kind(value\|bool), unit, warmup_bars, enabled, description}`；重名即抛 `DuplicateFeature` |
 | `compute_table` | ⬜ | `(bars, registry, tf) -> Features` `[纯]` | 逐特征计算，透传报价列；只喂 `mid_*`、`volume` |
-| `build_all` | ⬜ | `(tfs=(5,60), instruments=None) -> BuildReport` | 全量重算、逐标的，读全期行情（`split=PREP`，持哨兵令牌）。取锁前若 `data/_ingest_incomplete.json` 存在，或存在未进入 `_ingest_manifest.json` 的标的，抛 `NoData`（提示先用完整 zip 重新 `vega data ingest`）。**发布协议（D-H1，generation 指针）**：独占创建 `features.lock`（已存在 → `BuildBusy`）→ 新建 `data/features/generations/<id>/` 并在其中写完全部 5m/1h 结果与该 generation 的 `_manifest.json`（字段 `generation_id`、`source_data_id`、`feature_set_id`、`state`）→ **原子切换** `data/features/current.json` 指针 → 刷新 DuckDB 视图 → 清理更早的 generation。**只允许全量构建**：标的集合不等于数据中全部标的时抛 `PartialBuild`。**切换成功后**保留份数由 `features.keep_generations` 控制（**已定默认 `2`**，含 `current` 与上一个 generation，可取 `1` 或 `2`），更早的删除（视图刷新前上一个 generation 必须仍可读）。**切换失败**（例如写指针时 `OSError`）：`current.json` 仍指向旧 generation，读者继续读到旧内容，**不抛 `FeaturesBuilding`** |
+| `build_all` | ⬜ | `(tfs=(5,60), instruments=None) -> BuildReport` | 全量重算、逐标的，读全期行情（`split=PREP`，持哨兵令牌）。**自适应多进程**【v0.2.26】：以 `ProcessPoolExecutor`（`spawn` 上下文）并行处理 `(tf, inst)` 任务，worker 数 `min(os.cpu_count() or 4, duckdb.threads)`（无配置回退 12）；每个 worker 以 `threads=1, memory_limit="1GB"` 读 PREP 层，禁止按全局配置开大连接；任一 worker 异常即清理本次 generation 并保留旧指针。取锁前若 `data/_ingest_incomplete.json` 存在，或存在未进入 `_ingest_manifest.json` 的标的，抛 `NoData`（提示先用完整 zip 重新 `vega data ingest`）。**发布协议（D-H1，generation 指针）**：独占创建 `features.lock`（已存在 → `BuildBusy`）→ 新建 `data/features/generations/<id>/` 并在其中写完全部 5m/1h 结果与该 generation 的 `_manifest.json`（字段 `generation_id`、`source_data_id`、`feature_set_id`、`state`）→ **原子切换** `data/features/current.json` 指针 → 刷新 DuckDB 视图 → 清理更早的 generation。**只允许全量构建**：标的集合不等于数据中全部标的时抛 `PartialBuild`。**切换成功后**保留份数由 `features.keep_generations` 控制（**已定默认 `2`**，含 `current` 与上一个 generation，可取 `1` 或 `2`），更早的删除（视图刷新前上一个 generation 必须仍可读）。**切换失败**（例如写指针时 `OSError`）：`current.json` 仍指向旧 generation，读者继续读到旧内容，**不抛 `FeaturesBuilding`** |
 | `compute` | ⬜ | 自定义特征入口 `def compute(o,h,l,c,v) -> ndarray` | 签名固定【定】 |
 | `admit` | ⬜ | `(feature_src, spec) -> AdmitReport` | 独立 AI 工作流生成 `alpha/<name>.py` 与特征元数据后调用：①AST 扫描（只许 numpy/talib/math，**并禁 `numpy` 文件读写函数如 `save`/`load`/`savetxt`/`loadtxt`/`fromfile`/`tofile`/`memmap`**，禁文件/网络/系统/动态执行）；②**前缀不变性**：从研究集取 2 个不同标的、各 2000 根，对切点 {500, 1000, 1500, 1999} 各比较 `f_full[:k]` 与 `f(前 k 根)`，逐元素 `rtol=1e-9, atol=1e-12, equal_nan=True`；③子进程沙箱（干净 `env`、临时空工作目录、禁网、限时限内存）、长度一致、非全 NaN、**非常数**（预热后 `nanstd>0`；`bool` 特征预热后须出现两种取值）、**`warmup_bars` 之后全部有限**（借自 Lyra F2）。任一不过即抛 `AdmitRejected`（写明哪一道、什么原因），**不写盘**；通过后写入 `VEGA_HOME/alpha/` 与 `VEGA_HOME/features/custom_*.yaml` 并触发 `build_all`。②是有限样本检验，不是证明（只在输入更长时才走非因果分支的特征可能漏过），这是门禁的已知局限【评审 F07】 |
 
 - `feature_set_id` 的定义见 §2.9。**generation 发布后 `state` 恒为 `ready`**：不再有 `building` 中间态——未发布的 generation 对读者不可见。`FeaturesBuilding` 的语义因此调整为：**当前指针指向的 generation 缺失或不是 `ready`**（例如指针损坏、或指向已被清理的目录）时抛出，不再表示"正在构建"。`runner` 开跑前要求 `state` 为 `ready`，开跑后核对 `state` 与 `feature_set_id` 不变，否则 `FeaturesChanged`，该次不落盘；并核对特征的 `source_data_id` 与当前 `data_id` 一致，否则 `FeaturesStale`（D-H2），同样不落盘。【评审 F12】的"替换了一半、清单还是旧的"窗口在 generation 方案下不存在：指针只在全部写完后原子切换。
+- **内置特征集（v0.2.26，105 列）**：保留原 25 列 `EMA/SMA/RSI/ATR/ADX × [6,12,24,60,120]` 的 name/定义/unit/warmup 不变；新增 `EMA/SMA × [240,288]`（price）、`BBANDS × [12,20,24,60]` 各 upper/mid/lower（price）及 width/pctb（ratio，零分母安全处理）、`DONCHIAN × [12,24,48,60,120,288]` 各 high/low（price）与 pos（ratio，零分母安全处理）、`NATR × [6,12,24,60,120]`（pct）、`MACD(12,26,9)/(24,52,18)` 各 line/signal/hist（price_delta）、`STOCH(14,3,3)/(24,6,3)` 各 k/d（osc100）、`CCI × [12,24,60]`（osc）、`WILLR × [12,24,60]`（osc100）、`ROC × [6,12,24,60,120]`（pct）、`PLUS_DI/MINUS_DI × [12,24,60]`（osc100）、`MFI × [14,24,60]`（osc100）、`VOL_RATIO × [12,24,60]`（ratio，零成交量安全处理）。全部 `timeframe: both`、只用 `mid_o/h/l/c` 与 `volume`，递归类指标给足 `warmup_bars`，通过全量 1e-12 前缀不变性门禁。
 - 内置时间特征 `utc_hour`、`utc_dow` **暂缓**（D11）。
 - **`warmup_bars` 的定义**【独立评审 prompt_2 后补】：在**干净（无缺失）且非退化**的输入上，**最早可能有值的位置**——前 `warmup_bars` 根必为 NaN，第 `warmup_bars+1` 根起只要输入有限且非退化就必须有限。退化（零分母，如 `atr=0`、区间宽度为 0）或输入含 NaN 造成的 NaN **不算预热**，由特征自己声明（内置特征在清单的 `nan_when` 里；自定义特征的门禁③仍按"预热之后全部有限"检查，样本里出现退化点即被拒）。
 - **输入保证与退化点**【v0.2.13，独立验证任务 2 后裁决】：特征的输入价格列（`mid_o/h/l/c`）**必须有限且为正**，由 `clean_1m`（丢弃坏价格行）保证，`compute_table` 入口再校验一次，违反即抛 `BadPrice`。因此**特征内部不处理输入 NaN**，不需要"断点后重新起算"之类的规则。原因：真实数据里 6 个标的的 mid 价格从未出现 NaN；而 TA-Lib 遇到输入 NaN 时，SMA/EMA/ATR 永久变 NaN，**RSI/ADX 却会静默地给出错误的有限值**（实测偏差可达 40 以上），所以必须在入口挡住，不能让 NaN 进来。`source: talib` 的特征在退化点取 TA-Lib 的**原生值**（实测：常数序列上 RSI＝50、ADX＝0、ATR＝0），不另做掩码；`source: builtin` 的自实现特征遇零分母输出 NaN。
@@ -565,7 +567,7 @@ L5  cli
 | 切片 | 要实现的接口 | 验收 |
 | :--- | :--- | :--- |
 | **R0 走通骨架** | `data`（1 标的 ingest）、`store`（研究读）、`features.compute_table/build_all`（2 个内置特征）、`schema.parse`、`compiler.compile`（无 `tf:60`）、`engine`、`evaluate`（单标的）、`runner.run`、`runs.write_run` | EUR_USD 一个月 × 1 条手写策略，成交与手算逐笔一致；两个内置特征的前缀不变性测试通过；跳空、结构退出、冲突入场、退出当根重入等边界由 §4.7 的合成 fixture 覆盖 |
-| **R1 全量与评估** | **R1-0** G1=15 与文档同步；**R1-1** 21 标的 `ingest`/`audit`/`pull`；**R1-2** 开放 60m 主周期、`store.coverage` 边界隔离与 `store.list_instruments` 优化（✅）；**R1-3** `evaluate` 全目标与 D4 分桶检查（✅）；**R1-4** 内置基础指标库（`EMA/SMA/RSI/ATR/ADX × [6,12,24,60,120]`，25 列 ✅）；**R1-5** `store.read_features(..., columns=None)`（✅）；**R1-6** 最小 CLI（✅）；**R1-7** 1 品种 × 1 月 × 3 策略真实 Bid/Ask 逐笔手算对拍 + 21 标的性能基线（✅，**先于门禁 A**） | 规格 §8 的 1、3、7；报告可复现；`PROGRESS.md` 更新。完成后过**门禁 A**（`probe/a2`：≥11/21 盈利且全池几何平均 > 0） |
+| **R1 全量与评估 / Step 2 宽表** | **R1-0** G1=15 与文档同步；**R1-1** 21 标的 `ingest`/`audit`/`pull`；**R1-2** 开放 60m 主周期、`store.coverage` 边界隔离与 `store.list_instruments` 优化（✅）；**R1-3** `evaluate` 全目标与 D4 分桶检查（✅）；**R1-4** 内置基础指标库（`EMA/SMA/RSI/ATR/ADX × [6,12,24,60,120]`，25 列 ✅）；**R1-5** `store.read_features(..., columns=None)`（✅）；**R1-6** 最小 CLI（✅）；**R1-7** 1 品种 × 1 月 × 3 策略真实 Bid/Ask 逐笔手算对拍 + 21 标的性能基线（✅，**先于门禁 A**） | 规格 §8 的 1、3、7；报告可复现；`PROGRESS.md` 更新。完成后过**门禁 A**（`probe/a2`：≥11/21 盈利且全池几何平均 > 0）；**Step 2** 自适应多进程建库 + 105 列宽表（✅，真机 `g0002`） |
 | **R2 单 Track 手动闭环** | `runs`、`lessons`、`patch.export`（无 `crossover`）、`patch.apply`（简化三态 `applied\|rejected\|failed`，严禁代码字段）；定稿 `prompts/patch_instructions.md` | 规格 §8 的 4（冷启动）、5；完成后过**门禁 B** |
 | **R3 按需特征（前置门禁 C）** | **前置门禁 C** OCI 最小备份/恢复（D17）；独立 AI 工作流生成 `.py` + `features.admit` 沙箱与 AST（含禁 numpy 文件读写）+ `build_all`（`keep_generations=2`） | 临时目录删除恢复一致性演练；规格 §8 的 2 |
 | **R4′ 单 Track 自动 loop** | **前置 P2 探针**；`LLMClient`（先接 Gemini）；单 Track 顺序 `loop.run`；只读排行榜 | P2 通过且带教训优于不带；成本可控 |
@@ -625,6 +627,8 @@ R0 的链路：`data.ingest(EUR_USD) → features.build_all(2 个特征) → run
 ---
 
 ## 10. 变更记录（新的在上）
+
+**v0.2.26（2026-12-10，Step 2 宽表与自适应多进程建库）**：§2.3 补齐内置特征 unit 全集与量纲规则；§4.4 `store.read_bars`/`_read_layer_parquet` 增加 `threads`/`memory_limit` 可选连接参数并透传 `open_catalog`；§4.5 `build_all` 改为 `spawn` 上下文 `ProcessPoolExecutor`，worker 数 `min(os.cpu_count() or 4, duckdb.threads)`、每 worker 独占 `threads=1, memory_limit="1GB"`，异常回滚语义不变；内置特征扩至 105 列（原 25 列定义不变，新增 11 个家族共 80 列）；实测 `g0002`/`feature_set_id=6beab2934725`，5m 与 1h 各 105 特征列（含报价列共 120 列），建库 105.64s、峰值 RSS 1.09 GiB、8.5G 磁盘，21 标的宽表策略 `runner.run()` 77.73s / 626 MiB，`vega doctor` 全绿。
 
 **v0.2.25（2026-12-09，R1 红队加固收尾）**：§3 补充 `duckdb.memory_limit` 格式校验、`open_catalog` 配置透传/无配置回退与 `features.keep_generations ∈ {1, 2}`；§4.2 `ingest` 发布失败标记 `_ingest_incomplete.json` 与零匹配（含空列表）抛 `NoData`，`audit` 增加 `manifest_mismatch:5m` 硬条件；§4.3 `open_catalog` 资源参数改为 `None` 默认；§4.5 `build_all` 在 manifest 缺失/不完整时拒绝重建；`doctor` 增加 `ingest_manifest` 检查并在坏配置下仍打印完整检查表。
 

@@ -11,6 +11,7 @@ import hashlib
 import json
 import threading
 import zipfile
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -291,14 +292,14 @@ def test_b3_concurrent_builds_report_build_busy(
 
     started = threading.Event()
     release = threading.Event()
-    original = features.compute_table
+    original_pool = ProcessPoolExecutor
 
-    def _slow(*args: object, **kwargs: object):
+    def _slow_pool(*args: object, **kwargs: object):
         started.set()
         release.wait(30)
-        return original(*args, **kwargs)
+        return original_pool(*args, **kwargs)
 
-    monkeypatch.setattr(features, "compute_table", _slow)
+    monkeypatch.setattr(features, "ProcessPoolExecutor", _slow_pool)
 
     failures: list[BaseException] = []
 

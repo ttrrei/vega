@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import multiprocessing
 import os
 import re
 import shutil
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
@@ -88,6 +90,15 @@ def compute_feature_set_id(registry: Sequence[FeatureSpec]) -> str:
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()[:12]
 
 
+def _safe_ratio(num: np.ndarray, den: np.ndarray) -> np.ndarray:
+    """Divide elementwise, keeping warmup NaN and mapping zero denominators to 0."""
+    out = np.full(den.shape, np.nan, dtype=np.float64)
+    valid = np.isfinite(den) & (den != 0.0)
+    np.divide(num, den, out=out, where=valid)
+    out[np.isfinite(den) & ~valid] = 0.0
+    return out
+
+
 def _eval_talib_feature(
     spec: FeatureSpec,
     o: np.ndarray,
@@ -98,6 +109,7 @@ def _eval_talib_feature(
 ) -> np.ndarray:
     params = dict(spec.params or {})
     func_name = str(params.pop("func", "")).upper()
+    output = str(params.pop("output", ""))
     if func_name == "EMA":
         return np.asarray(talib.EMA(c, **params), dtype=np.float64)
     if func_name == "SMA":
@@ -108,6 +120,62 @@ def _eval_talib_feature(
         return np.asarray(talib.ATR(h, l, c, **params), dtype=np.float64)
     if func_name == "ADX":
         return np.asarray(talib.ADX(h, l, c, **params), dtype=np.float64)
+    if func_name == "BBANDS":
+        nbdev = float(params.pop("nbdev", 2.0))
+        upper, mid, lower = talib.BBANDS(
+            c, nbdevup=nbdev, nbdevdn=nbdev, matype=0, **params
+        )
+        if output == "upper":
+            return np.asarray(upper, dtype=np.float64)
+        if output == "mid":
+            return np.asarray(mid, dtype=np.float64)
+        if output == "lower":
+            return np.asarray(lower, dtype=np.float64)
+        if output == "width":
+            return _safe_ratio(np.asarray(upper - lower, dtype=np.float64), mid)
+        if output == "pctb":
+            return _safe_ratio(c - lower, np.asarray(upper - lower, dtype=np.float64))
+    if func_name == "DONCHIAN":
+        high = np.asarray(talib.MAX(h, **params), dtype=np.float64)
+        low = np.asarray(talib.MIN(l, **params), dtype=np.float64)
+        if output == "high":
+            return high
+        if output == "low":
+            return low
+        if output == "pos":
+            return _safe_ratio(c - low, high - low)
+    if func_name == "MACD":
+        line, signal, hist = talib.MACD(c, **params)
+        if output == "line":
+            return np.asarray(line, dtype=np.float64)
+        if output == "signal":
+            return np.asarray(signal, dtype=np.float64)
+        if output == "hist":
+            return np.asarray(hist, dtype=np.float64)
+    if func_name == "STOCH":
+        slow_k, slow_d = talib.STOCH(
+            h, l, c, slowk_matype=0, slowd_matype=0, **params
+        )
+        if output == "k":
+            return np.asarray(slow_k, dtype=np.float64)
+        if output == "d":
+            return np.asarray(slow_d, dtype=np.float64)
+    if func_name == "VOL_RATIO":
+        return _safe_ratio(v, np.asarray(talib.SMA(v, **params), dtype=np.float64))
+    if func_name == "NATR":
+        return np.asarray(talib.NATR(h, l, c, **params), dtype=np.float64)
+    if func_name == "CCI":
+        return np.asarray(talib.CCI(h, l, c, **params), dtype=np.float64)
+    if func_name == "WILLR":
+        return np.asarray(talib.WILLR(h, l, c, **params), dtype=np.float64)
+    if func_name == "ROC":
+        return np.asarray(talib.ROC(c, **params), dtype=np.float64)
+    if func_name == "PLUS_DI":
+        return np.asarray(talib.PLUS_DI(h, l, c, **params), dtype=np.float64)
+    if func_name == "MINUS_DI":
+        return np.asarray(talib.MINUS_DI(h, l, c, **params), dtype=np.float64)
+    if func_name == "MFI":
+        return np.asarray(talib.MFI(h, l, c, v, **params), dtype=np.float64)
     raise ValueError(f"Unsupported talib feature function '{func_name}' for {spec.name}")
 
 
@@ -132,8 +200,8 @@ def compute_table(
         if not np.isfinite(arr).all() or np.any(arr <= 0.0):
             raise BadPrice(f"Non-finite or non-positive price in {col_name}")
 
-    out = bars.copy()
     tf_str = str(tf)
+    columns: dict[str, np.ndarray] = {}
     for spec in registry:
         if not spec.enabled:
             continue
@@ -142,7 +210,7 @@ def compute_table(
             continue
 
         if len(bars) == 0:
-            out[spec.name] = np.empty(0, dtype=np.float64)
+            columns[spec.name] = np.empty(0, dtype=np.float64)
             continue
 
         if spec.source == "talib":
@@ -150,9 +218,9 @@ def compute_table(
         else:
             raise NotImplementedError(f"Feature source '{spec.source}' is not implemented in R0")
 
-        out[spec.name] = np.asarray(vals, dtype=np.float64)
+        columns[spec.name] = np.asarray(vals, dtype=np.float64)
 
-    return out
+    return pd.concat([bars, pd.DataFrame(columns, index=bars.index)], axis=1)
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -198,6 +266,34 @@ def _keep_generations() -> int:
         if exc.code == "ConfigMissing":
             return 2
         raise
+
+
+def _worker_count() -> int:
+    """Adaptive pool size: never exceed configured DuckDB threads."""
+    try:
+        cfg_threads = config.load().duckdb_threads
+    except VegaError as exc:
+        if exc.code == "ConfigMissing":
+            cfg_threads = 12
+        else:
+            raise
+    return min(os.cpu_count() or 4, cfg_threads)
+
+
+def _build_instrument(task: tuple[int, str, Path], registry: Sequence[FeatureSpec]) -> None:
+    """Build one (timeframe, instrument) parquet inside a worker process."""
+    tf, inst, generation_dir = task
+    bars = store.read_bars(
+        inst,
+        tf,
+        split=store.Split.PREP,
+        _token=_PREP_TOKEN,
+        threads=1,
+        memory_limit="1GB",
+    )
+    feats = compute_table(bars, registry, tf)
+    tf_label = "5m" if tf == 5 else "1h"
+    feats.to_parquet(generation_dir / tf_label / f"{inst}.parquet", index=False)
 
 
 def build_all(
@@ -252,12 +348,12 @@ def build_all(
         for tf in tfs:
             (generation_dir / ("5m" if tf == 5 else "1h")).mkdir(parents=True, exist_ok=True)
 
-        for tf in tfs:
-            tf_label = "5m" if tf == 5 else "1h"
-            for inst in target_insts:
-                bars = store.read_bars(inst, tf, split=store.Split.PREP, _token=_PREP_TOKEN)
-                feats = compute_table(bars, reg, tf)
-                feats.to_parquet(generation_dir / tf_label / f"{inst}.parquet", index=False)
+        tasks = [(tf, inst, generation_dir) for tf in tfs for inst in target_insts]
+        pool_context = multiprocessing.get_context("spawn")
+        with ProcessPoolExecutor(max_workers=_worker_count(), mp_context=pool_context) as pool:
+            futures = [pool.submit(_build_instrument, task, reg) for task in tasks]
+            for future in futures:
+                future.result()
 
         source_data_id = store.current_data_id()
         updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

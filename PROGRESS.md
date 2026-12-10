@@ -1,4 +1,4 @@
-# PROGRESS — 当前切片：R1 红队加固收尾完成，待过门禁 A 并进入 Step 2 宽表
+# PROGRESS — 当前切片：Step 2 宽表完成，待过门禁 A 并进入 R2
 
 ## 已完成项
 - **R0 基线**：`config`/`errors`、`engine.simulate`、`schema.parse`、`compiler.compile`、`evaluate`、`data`/`catalog`/`store`、`features`、`runner`/`runs`、`tests/test_imports.py`（`42 passed`）— commit `e235a80`
@@ -14,8 +14,12 @@
 - **R1 红队加固（五项轻量加固）**：坏 YAML 异常上下文彻底隔离、`duckdb.memory_limit` 格式校验、`features.keep_generations` 配置挂载与 DuckDB 透传、ingest 发布保护/孤儿清理/零匹配报错/audit sha256 校验、损坏 run 容错、非 21 标的告警；先红后绿补 9 项回归（`111 passed`）— commit `fa76e26`
 - **R1 红队加固收尾（P1-1/P1-2 + 契约 v0.2.25）**：发布失败写 `data/_ingest_incomplete.json` 且成功发布清理；`build_all` 在标记存在或未入 manifest 时抛 `NoData`（含 `instruments=[]`）；`doctor` 增加 `ingest_manifest` 检查、坏配置下仍打印完整检查表；`features.keep_generations ∈ {1, 2}`；新增 3 项回归（`114 passed`）— 本次提交 `fix(r1): block rebuild on incomplete ingest, isolate doctor audit, sync docs v0.2.25`
 
+- **Step 2 自适应多进程 + 105 列宽表**：`build_all` 改用 `spawn` 上下文 `ProcessPoolExecutor`（worker 数 `min(cpu_count, duckdb.threads)`，每 worker `threads=1/memory_limit=1GB` 读 PREP，异常清理新 generation 并保留旧指针）；`builtin_talib.yaml` 在原 25 列之上新增 80 列（BBANDS/DONCHIAN 含安全除零比率、NATR/MACD/STOCH/CCI/WILLR/ROC/DI/MFI/VOL_RATIO/长周期均线），`schema.SCALE_DEPENDENT_UNITS` 保持 `{price, price_delta}`；测试升级为注册表↔YAML 一致性 + 全量 unit/warmup/mid-only/1e-12 前缀不变性 + 子进程异常回滚 + 连接参数透传；`store.read_bars` 增加 `threads`/`memory_limit`；同步 `docs/interfaces.md` v0.2.26（**118 passed**）— 本提交
+
 ## 验证状态
-- `.venv/bin/python -m pytest -q`：**114 passed in 31.49s**（0 warnings）；`.venv/bin/vega doctor`：全 11 项 `[OK]`（含新增 `ingest_manifest`）
+- `.venv/bin/python -m pytest -q`：**118 passed in 53.48s**（0 warnings）；
+- Step 2 真机实测（`~/.vega` 21 标的 2020–2025）：`vega features build` 生成 `g0002`（`feature_set_id=6beab2934725`，5m/1h 各 105 特征列、含报价列共 120 列），耗时 **105.64s**、峰值 RSS **1.09 GiB**，单 generation **8.5G**，`df -h ~` 余 **42G**；`vega doctor` 全 11 项 `[OK]`；含 `bb_pctb_20`/`donchian_pos_48`/`natr_12` 的临时策略 `runner.run()` 投影 5 列主周期 + 1 列 tf:60，21/21 成功，耗时 **77.73s**、峰值 RSS **626 MiB**；
+- 历史基线：`.venv/bin/python -m pytest -q`：**114 passed in 31.49s**（0 warnings）；`.venv/bin/vega doctor`：全 11 项 `[OK]`（含新增 `ingest_manifest`）
 - 真实数据与性能基线（`~/.vega` 21 品种 2020–2025，48,588,451 行 1m → 9,934,223 行 5m / 833,913 行 1h）：
   - `data.pull` + `data.ingest`（167.1s）+ `data.audit()`（58.2s），21/21 全部 `ok: True`、`dropped=0`；
   - `vega features build`（25 列 × 5m/1h，generation `g0001`，`feature_set_id=97d0bff86a29`）：耗时 **`71.39s`**，磁盘占用 **`2.6G`**（单 generation）；`vega doctor` 全项 `[OK]`；
@@ -23,8 +27,9 @@
   - P1 逐笔对拍（`EUR_USD` 2020-03）：`p1_s1_5m_ma_cross`（293 笔）、`p1_s2_5m_1h_filter`（54 笔）、`p1_s3_60m_mr`（7 笔）与独立参考实现逐笔 100% 一致（`abs_tol=1e-12`）。
 
 ## 临时裁决
+- Step 2 列数：prompt 的"145–160 列"与逐项清单（新增 80 + 原 25 = 105）不符，按用户确认采用清单口径 **105 个特征列**；prompt 示例里的 `natr_14` 不在指定周期 `[6,12,24,60,120]` 中，临时策略改用 `natr_12`。
 - `Signals.timeframe_minutes: int = 5`：由 `compiler.compile` 从 `strategy.timeframe_minutes` 写入，供 `engine.simulate` 计算 `signal_time = bar_time + tf`（保持 `simulate(bars, signals, instrument, rules)` 4 参签名；若错需核对 `engine` 与 `compiler` 调用处）
 - `REPORT_VERSION` 在 R1-0 由 `"1"` 升为 `"2"`（因 G1 门槛从 11 调整为 15 改变了 `Report.goals[0]` 与 `goals_all_met`；已与用户确认）
 
 ## 下一步待做
-1. 过 **门禁 A（A2 探针 `probe/a2`）**，进入 **Step 2 宽表**；R2 手动单 Track 闭环（`runs`、`lessons`、`patch.export`/`apply`、`prompts/patch_instructions.md`）随后推进。
+1. 过 **门禁 A（A2 探针 `probe/a2`）**；随后 R2 手动单 Track 闭环（`runs`、`lessons`、`patch.export`/`apply`、`prompts/patch_instructions.md`）。
