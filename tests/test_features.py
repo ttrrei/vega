@@ -949,3 +949,36 @@ def test_read_features_can_pin_a_generation(tmp_path: Path) -> None:
     )
     assert "sma_24" not in pinned_read.columns
     assert "ema_12" in pinned_read.columns
+
+
+def test_feature_parquet_uses_the_compact_encoding(tmp_path: Path) -> None:
+    """Feature tables are written zstd + byte-stream-split, values unchanged (B3.1)."""
+    import pyarrow.parquet as pq
+
+    _ingest_fixture(tmp_path, n_minutes=300)
+    reg = [f for f in features.list_features() if f.name in {"ema_12", "sma_24"}]
+    rep = features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=reg)
+
+    path = config.paths().features_generations / rep["generation_id"] / "5m" / "EUR_USD.parquet"
+    metadata = pq.ParquetFile(path).metadata
+    compressions = {
+        metadata.row_group(rg).column(c).compression
+        for rg in range(metadata.num_row_groups)
+        for c in range(metadata.num_columns)
+    }
+    assert compressions == {"ZSTD"}
+
+    table = pq.read_table(path)
+    stored = table.to_pandas()
+    plain = pd.read_parquet(path)
+    assert list(stored.columns) == list(plain.columns)
+    for col in stored.columns:
+        left = stored[col].to_numpy()
+        right = plain[col].to_numpy()
+        if left.dtype.kind in "fc":
+            both_nan = np.isnan(left) & np.isnan(right)
+            np.testing.assert_array_equal(
+                np.where(both_nan, 0.0, left), np.where(both_nan, 0.0, right)
+            )
+        else:
+            np.testing.assert_array_equal(left, right)

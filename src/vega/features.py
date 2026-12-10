@@ -561,7 +561,14 @@ def _build_instrument(task: tuple[int, str, Path], registry: Sequence[FeatureSpe
     )
     feats = compute_table(bars, registry, tf)
     tf_label = "5m" if tf == 5 else "1h"
-    feats.to_parquet(generation_dir / tf_label / f"{inst}.parquet", index=False)
+    feats.to_parquet(
+        generation_dir / tf_label / f"{inst}.parquet",
+        index=False,
+        engine="pyarrow",
+        compression="zstd",
+        use_byte_stream_split=True,
+        use_dictionary=False,
+    )
 
 
 def _lock_holder_is_gone(lock_path: Path) -> bool:
