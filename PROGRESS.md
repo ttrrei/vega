@@ -1,6 +1,8 @@
 # PROGRESS — 当前切片：R2 前审计整改（`final.md` 合并审计 A/B/S 类任务单，执行中）
 
 ## 已完成项
+- **审计整改批次一（`final.md` A/B/S 类，已落地并提交）**：**S1** 撮合循环去 Timestamp 装箱（525k 根 4.52s→0.80s，成交逐笔不变）；**S2** TA-Lib 输出列改精确匹配（别名写错即报错）；**S3** `Signals` 拒非 bool（新增 `BadSignal`）；**S4** CLI 聚合逐标的失败告警；**S6** 特征视图 generation 路径改精确比较；**A1** 新增 `donchian_high/low_prev_*` × 6 周期（**含当前 bar 的 `donchian_high_*` 恒假，突破须用 prev 列**）；**A2** 常量值域门禁 + `price_delta` 对 0 放行 + 逐叶触发率（`meta.signal_diagnostics`）+ `scan_constant_features` 恒真恒假扫描（`vega doctor` 的 `constant_leaves`）；**A3** 文档口径修正（WILLR 超买 −20/超卖 −80、`vol_regime` 是 ATR 短长比、`ratio_pos` 值域）；**A4** runner 比对 registry 与已发布 generation 的 `feature_set_id`；**A5.3** `build_all` 周期校验；**A7** 退化值与平坦窗口一律输出 NaN（Kleene 未知，用户已裁决）；**A8** run 全程 pin 住 generation + 真机 `keep_generations` 改回 2；**A10** D4 残缺 bar 写入 `meta.d4_n_bars_buckets`；**A12** `prompts/patch_instructions.md` 固化 21 条缓解；**B1** `source: python` 取锁前即报错；**B3.1** 特征表改 zstd+BYTE_STREAM_SPLIT 编码；**B6** 锁 PID 失效自动接管 + 残留 generation 清理 — commits `217c527`…`c2f19f1`
+- **真机重建 `g0005`**（133 特征列 + 15 基列 = **148 列**，`feature_set_id=f999d1ef80d9`）：耗时 **85.5s**；**旧 136 列与 `g0004` 逐位一致**（A7 的 NaN 口径在真实数据上未触发任何差异）；12 个 `donchian_*_prev_*` 列取值域正常（EUR_USD 5m 0.954–1.235）、仅预热期为 NaN；**编码收益**：单代 **9.9G → 8.0G（−19%，且多 12 列）**；`keep_generations=2` 下 `g0004`/`g0005` 并存，磁盘余 **32G**
 - **S1 撮合循环去 Timestamp 装箱**（审计 S1）：`engine.simulate` 的 hot loop 改用整数时钟（`DatetimeIndex` 原生单位 `asi8`）运算，只在写入成交记录时重建 `pd.Timestamp`；525k 根 bar 的 `simulate` 由 **4.52s → 0.80s（5.7×）**，成交记录逐笔不变（`tests/test_r1_p1_golden.py` 仍逐位一致）；新增 2 项回归（`125 passed`）— commit `217c527`
 - **R0 基线**：`config`/`errors`、`engine.simulate`、`schema.parse`、`compiler.compile`、`evaluate`、`data`/`catalog`/`store`、`features`、`runner`/`runs`、`tests/test_imports.py`（`42 passed`）— commit `e235a80`
 - **R0-H 加固切片（Stage A + B）**：`is_complete`/成交量校验、零交易 `trades.parquet` schema、`RESEARCH_START/END` 收敛、CI、`RunMeta.env`/`git_dirty`、PREP 哨兵令牌、`data_id` 内容摘要、generation 指针、`bad_ohlc`、微秒 UTC 精度（`66 passed`）— commit `c144777`（账本回填 `5162ec3`）
@@ -24,7 +26,7 @@
 - **门禁 A（`probe/a2`）基线摸底 —— 6 条基线策略（非阻塞诊断，本周 R1 收官归档）**：基于 `g0004`（121 特征列）新设计 6 条风格互补的基线策略（60m 顺势双向 / 60m 均值回归双向 / 5m+1h 顺大势逆小势 / 5m Donchian 突破+vol_regime 过滤 / 60m 纯多对照 / 60m 纯空对照），全部经 `.venv/bin/vega run <yaml> --save probe/a2` 跑全 **21 标的 2020–2025 研究窗口**、**真实双向扣点差**（多头 ask 进 / bid 出，空头 bid 进 / ask 出），落盘 `~/.vega/runs/probe/a2/r0001…r0006`（各含 `metrics.json`/`strategy.yaml`/`trades.parquet`）。**结论：无策略达到 ≥11/21 盈利且 geomean > 0**；门禁 A 按**非阻塞诊断摸底**处理，**不阻塞进入 R2**。策略 YAML 在 `scratch/gate_a/`（`scratch/` 已 gitignore 不入库；每个 run 目录自带 `strategy.yaml` 副本可复现）— 本次提交 `docs(progress): record Gate A (probe/a2) 6-strategy baseline diagnostics`
 
 ## 验证状态
-- `.venv/bin/python -m pytest -q`：**125 passed**（0 warnings）；
+- `.venv/bin/python -m pytest -q`：**147 passed**（0 warnings）；
 - **门禁 A（`probe/a2`）6 条基线真实摸底结果**（`g0004` / `feature_set_id=cacea282efb2`，21 标的 2020–2025，真实扣点差；`✗`=未达标、`—`=不适用）：
 
   | 策略 | run_id | 盈利/21 | geomean | median | 成交 | hard_stop% | 多 | 空 | G1 | G2 | G3 | G4 | G5 |
