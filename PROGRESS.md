@@ -16,7 +16,7 @@
 
 - **Step 2 自适应多进程 + 105 列宽表**：`build_all` 改用 `spawn` 上下文 `ProcessPoolExecutor`（worker 数 `min(cpu_count, duckdb.threads)`，每 worker `threads=1/memory_limit=1GB` 读 PREP，异常清理新 generation 并保留旧指针）；`builtin_talib.yaml` 在原 25 列之上新增 80 列（BBANDS/DONCHIAN 含安全除零比率、NATR/MACD/STOCH/CCI/WILLR/ROC/DI/MFI/VOL_RATIO/长周期均线），`schema.SCALE_DEPENDENT_UNITS` 保持 `{price, price_delta}`；测试升级为注册表↔YAML 一致性 + 全量 unit/warmup/mid-only/1e-12 前缀不变性 + 子进程异常回滚 + 连接参数透传；`store.read_bars` 增加 `threads`/`memory_limit`；同步 `docs/interfaces.md` v0.2.26（**118 passed**）— commit `5e16183`
 
-- **宽表量纲拆分与 worker 资源护栏**：`willr_*` 改 `osc100_neg`，原 `ratio` 拆为 `band_width`/`vol_ratio`/`ratio_pos`（`bb_pctb`/`donchian_pos` 零分母中性 0.5，其余 0.0）；`_worker_count()` 改用 CPU 亲和性并按 `/proc/meminfo MemAvailable` 每 worker 预留 2 GiB 封顶；新增跨 unit 拒绝与退化中性值/资源护栏回归；`docs/interfaces.md` 升 v0.2.27（**120 passed**）— 待回填 commit
+- **宽表量纲拆分与 worker 资源护栏**：`willr_*` 改 `osc100_neg`，原 `ratio` 拆为 `band_width`/`vol_ratio`/`ratio_pos`（`bb_pctb`/`donchian_pos` 零分母中性 0.5，其余 0.0）；`_worker_count()` 改用 CPU 亲和性并按 `/proc/meminfo MemAvailable` 每 worker 预留 2 GiB 封顶；新增跨 unit 拒绝与退化中性值/资源护栏回归；`docs/interfaces.md` 升 v0.2.27（**120 passed**）— commit `af0c7c8`
 
 ## 验证状态
 - `.venv/bin/python -m pytest -q`：**120 passed**（0 warnings）；
