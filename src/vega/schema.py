@@ -49,6 +49,19 @@ FORBIDDEN_PREFIXES = (
 PRICE_ALIASES = frozenset({"open", "high", "low", "close"})
 SCALE_DEPENDENT_UNITS = frozenset({"price", "price_delta"})
 
+#: Units with a provable value range; a constant outside it is a dead leaf.
+UNIT_BOUNDS: dict[str, tuple[float, float]] = {
+    "osc100": (0.0, 100.0),
+    "osc100_neg": (-100.0, 0.0),
+}
+
+#: Units with a natural lower bound of zero and no upper bound.
+UNIT_MINIMUM: dict[str, float] = {
+    "vol_ratio": 0.0,
+    "vol_regime": 0.0,
+    "band_width": 0.0,
+}
+
 
 @dataclass(frozen=True)
 class FeatureSpec:
@@ -328,10 +341,16 @@ def _validate_condition(
             if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
                 raise UnitMismatch(f"Numeric feature '{feat_spec.name}' requires finite number", path=val_path)
             if feat_spec.unit in SCALE_DEPENDENT_UNITS:
-                raise UnitMismatch(
-                    f"Scale-dependent unit '{feat_spec.unit}' cannot be compared against a constant",
-                    path=val_path,
-                )
+                # A price *difference* has a natural zero (no change), so
+                # comparing it against 0 is dimensionally safe; every other
+                # constant would mix scales across the 21 instruments.
+                zero_is_safe = feat_spec.unit == "price_delta" and float(val) == 0.0
+                if not zero_is_safe:
+                    raise UnitMismatch(
+                        f"Scale-dependent unit '{feat_spec.unit}' cannot be compared against a constant",
+                        path=val_path,
+                    )
+            _check_constant_in_unit_range(feat_spec, float(val), val_path)
     else:
         assert ref_spec is not None
         ref_path = _join_path(path, "ref")
@@ -341,6 +360,27 @@ def _validate_condition(
                 f"and '{ref_spec.name}' ({ref_spec.kind}/{ref_spec.unit})",
                 path=ref_path,
             )
+
+
+def _check_constant_in_unit_range(spec: FeatureSpec, value: float, path: str) -> None:
+    """Reject constants that fall outside the unit's provable value range."""
+    bounds = UNIT_BOUNDS.get(spec.unit)
+    if bounds is not None:
+        low, high = bounds
+        if not (low <= value <= high):
+            raise UnitMismatch(
+                f"Constant {value} is outside the value range of unit '{spec.unit}' "
+                f"([{low}, {high}]) for feature '{spec.name}'",
+                path=path,
+            )
+        return
+    minimum = UNIT_MINIMUM.get(spec.unit)
+    if minimum is not None and value < minimum:
+        raise UnitMismatch(
+            f"Constant {value} is below the minimum of unit '{spec.unit}' ({minimum}) "
+            f"for feature '{spec.name}'",
+            path=path,
+        )
 
 
 def parse(yaml_text: str, registry: list[FeatureSpec]) -> Strategy:

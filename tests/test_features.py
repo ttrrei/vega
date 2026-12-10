@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 import talib
 
-from vega import config, data, features, schema, store
+from vega import compiler, config, data, features, schema, store
 from vega.errors import (
     BadPrice,
     BuildBusy,
@@ -848,3 +848,29 @@ def test_donchian_prev_implementation_is_covered_by_the_feature_set_id() -> None
     digest = features._impl_digest("DONCHIAN_PREV")
     assert digest
     assert digest != features._impl_digest("DONCHIAN")
+
+
+def test_constant_scanner_flags_dead_breakout_comparisons() -> None:
+    """`close > donchian_high_N` can never fire; the scanner must say so (A2)."""
+    rng = np.random.default_rng(11)
+    n = 600
+    close = 1.1 * np.exp(np.cumsum(rng.normal(0, 4e-4, n)))
+    open_ = np.r_[1.1, close[:-1]]
+    high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, 2e-4, n)))
+    low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, 2e-4, n)))
+    bars = _bars_from_quotes(close, mid_h=high, mid_l=low)
+    reg = features.list_features()
+    table = features.compute_table(bars, reg, tf=5)
+
+    findings = compiler.scan_constant_features(reg, table)
+    dead = {
+        (f["left"], f["op"], f["right"])
+        for f in findings
+        if f["severity"] == "dead"
+    }
+    assert ("close", "gt", "donchian_high_48") in dead
+    assert ("donchian_high_48", "gt", "close") in dead
+    assert ("close", "lt", "donchian_low_48") in dead
+    # The previous-bar bound is not dead: a breakout can fire on it.
+    assert ("close", "gt", "donchian_high_prev_48") not in dead
+    assert ("close", "gt", "ema_12") not in dead

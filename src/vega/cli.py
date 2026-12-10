@@ -11,7 +11,9 @@ from typing import Any, Sequence
 
 import yaml
 
-from vega import catalog, config, data, features, runner, runs, store
+import pandas as pd
+
+from vega import catalog, compiler, config, data, features, runner, runs, store
 from vega.errors import VegaError
 
 _SAVE_PART_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,47}\Z")
@@ -135,6 +137,44 @@ def _check_feature_layers(layout: config.VegaPaths) -> tuple[bool, str]:
     return (True, f"generation={gen_dir.name} ({len(data_insts)} instruments per layer)")
 
 
+def _check_constant_leaves(layout: config.VegaPaths) -> tuple[bool, str]:
+    """Scan the published feature table for comparisons that can never fire."""
+    gen_dir = store.features_generation_dir(layout)
+    if gen_dir is None or not gen_dir.is_dir():
+        return (True, "no published feature generation")
+
+    sample: pd.DataFrame | None = None
+    layer_dir = gen_dir / "5m"
+    for parquet in sorted(layer_dir.glob("*.parquet")):
+        try:
+            sample = pd.read_parquet(parquet)
+        except Exception:
+            continue
+        break
+    if sample is None or len(sample) == 0:
+        return (True, "no feature sample available")
+
+    try:
+        registry = features.list_features()
+    except Exception as exc:
+        return (False, f"[{type(exc).__name__}] {exc}")
+
+    findings = compiler.scan_constant_features(registry, sample)
+    dead = [f for f in findings if f["severity"] == "dead"]
+    always_true = [f for f in dead if f["constant"]]
+    always_false = [f for f in dead if not f["constant"]]
+    # Informational: these are properties of the feature library, not a broken
+    # installation.  Dead leaves inside a strategy are caught by the run's
+    # per-leaf trigger statistics instead.
+    detail = (
+        f"{len(dead)} dead comparison(s) in the built-in library: "
+        f"{len(always_false)} always-false, {len(always_true)} always-true"
+        + ((" (e.g. " + ", ".join(f"{f['left']} {f['op']} {f['right']}" for f in dead[:3]) + ")")
+        if dead else "")
+    )
+    return (True, detail)
+
+
 def _cmd_doctor() -> int:
     layout = config.paths()
     checks: list[tuple[str, bool, str]] = []
@@ -196,6 +236,9 @@ def _cmd_doctor() -> int:
 
     feat_ok, feat_msg = _check_feature_layers(layout)
     checks.append(("features", feat_ok, feat_msg))
+
+    const_ok, const_msg = _check_constant_leaves(layout)
+    checks.append(("constant_leaves", const_ok, const_msg))
 
     try:
         audit_rep = data.audit()
@@ -294,6 +337,13 @@ def _cmd_run(strategy_path: str, save_target: str | None) -> int:
         print(f"[WARN] {len(failed)} instrument(s) failed and contributed no trades:")
         for inst, error in failed:
             print(f"  - {inst}: {error}")
+
+    diagnostics = (getattr(res, "meta", None) or {}).get("signal_diagnostics") or {}
+    never_fired = list(diagnostics.get("never_fired") or [])
+    if never_fired:
+        print(f"[WARN] {len(never_fired)} leaf/leaves never fired (dead conditions):")
+        for path in never_fired:
+            print(f"  - {path}")
 
     if save_pair is not None:
         direction, track = save_pair

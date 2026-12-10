@@ -109,6 +109,42 @@ def _research_window() -> evaluate.Window:
     )
 
 
+def _aggregate_leaf_diagnostics(
+    diagnostics: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Pool per-leaf trigger statistics across instruments."""
+    merged: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for item in diagnostics:
+        key = (item["path"], item["feature"], item["op"], item["ref"], item["value"])
+        entry = merged.setdefault(
+            key,
+            {
+                "path": item["path"],
+                "feature": item["feature"],
+                "op": item["op"],
+                "ref": item["ref"],
+                "value": item["value"],
+                "n_valid": 0,
+                "n_true": 0,
+            },
+        )
+        entry["n_valid"] += int(item["n_valid"])
+        entry["n_true"] += int(item["n_true"])
+
+    leaves: list[dict[str, Any]] = []
+    for entry in merged.values():
+        n_valid = int(entry["n_valid"])
+        n_true = int(entry["n_true"])
+        leaves.append(
+            {
+                **entry,
+                "trigger_rate": (n_true / n_valid) if n_valid else None,
+            }
+        )
+    leaves.sort(key=lambda item: (item["path"], item["feature"]))
+    return leaves
+
+
 def run(
     strategy_text: str,
     *,
@@ -152,6 +188,7 @@ def run(
     used_names = set(main_cols) | set(aux_1h_cols)
 
     results: dict[str, evaluate.InstrumentResult] = {}
+    leaf_diagnostics: list[dict[str, Any]] = []
     for inst in target_universe:
         try:
             feats_main = store.read_features(
@@ -166,10 +203,14 @@ def run(
                 if uses_1h
                 else None
             )
-            signals = compiler.compile(strategy, feats_main, feats_1h)
-
             mask = (feats_main["time"] >= window.start) & (feats_main["time"] < window.end)
             mask_arr = mask.to_numpy(dtype=bool)
+            inst_diagnostics: list[dict[str, Any]] = []
+            signals = compiler.compile(
+                strategy, feats_main, feats_1h, diagnostics=inst_diagnostics, row_filter=mask_arr
+            )
+            leaf_diagnostics.extend(inst_diagnostics)
+
             bars_win = feats_main.loc[mask].reset_index(drop=True)
             sigs_win = engine.Signals(
                 entry_long=signals.entry_long[mask_arr],
@@ -234,5 +275,18 @@ def run(
             "stop_loss_pct": engine.Rules().stop_loss_pct,
             "costs": "zero",
         },
+    }
+
+    leaves = _aggregate_leaf_diagnostics(leaf_diagnostics)
+    meta["signal_diagnostics"] = {
+        "leaves": leaves,
+        "never_fired": [
+            leaf["path"] for leaf in leaves if leaf["n_valid"] > 0 and leaf["n_true"] == 0
+        ],
+        "always_true": [
+            leaf["path"]
+            for leaf in leaves
+            if leaf["n_valid"] > 0 and leaf["n_true"] == leaf["n_valid"]
+        ],
     }
     return RunResult(strategy=strategy, results=results, report=report, meta=meta)

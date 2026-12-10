@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 import pandas as pd
 
 from vega.engine import Signals
 from vega.errors import Missing1h, MissingColumns
-from vega.schema import PRICE_ALIASES, Strategy
+from vega.schema import PRICE_ALIASES, FeatureSpec, Strategy
 
 PRICE_COLUMN_MAP = {
     "open": "mid_o",
@@ -80,6 +80,9 @@ def _eval_leaf(
     node: dict[str, Any],
     feats_main: pd.DataFrame,
     aligned_1h: pd.DataFrame | None,
+    diagnostics: list[dict[str, Any]] | None = None,
+    path: str = "",
+    row_filter: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     frame = aligned_1h if node.get("tf") == 60 else feats_main
     assert frame is not None
@@ -99,7 +102,12 @@ def _eval_leaf(
         else:
             fval = float(val)
             raw = _compare_arrays(left, fval, op)
-        return valid & raw, valid & (~raw)
+        t_mask = valid & raw
+        if diagnostics is not None:
+            diagnostics.append(
+                _leaf_diagnostic(path, node, left_col, valid, t_mask, None, float(val), row_filter)
+            )
+        return t_mask, valid & (~raw)
 
     right_col = _resolve_col_name(node["ref"])
     if right_col not in frame.columns:
@@ -107,7 +115,40 @@ def _eval_leaf(
     right = frame[right_col].to_numpy(dtype=np.float64, copy=False)
     valid = np.isfinite(left) & np.isfinite(right)
     raw = _compare_arrays(left, right, op)
-    return valid & raw, valid & (~raw)
+    t_mask = valid & raw
+    if diagnostics is not None:
+        diagnostics.append(
+            _leaf_diagnostic(path, node, left_col, valid, t_mask, right_col, None, row_filter)
+        )
+    return t_mask, valid & (~raw)
+
+
+def _leaf_diagnostic(
+    path: str,
+    node: dict[str, Any],
+    left_col: str,
+    valid: np.ndarray,
+    t_mask: np.ndarray,
+    right_col: str | None,
+    value: float | None,
+    row_filter: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """Per-leaf trigger statistics: how often the leaf can fire at all."""
+    if row_filter is not None:
+        valid = valid & row_filter
+        t_mask = t_mask & row_filter
+    n_valid = int(valid.sum())
+    n_true = int(t_mask.sum())
+    return {
+        "path": path,
+        "feature": left_col,
+        "op": node["op"],
+        "ref": right_col,
+        "value": value,
+        "n_valid": n_valid,
+        "n_true": n_true,
+        "trigger_rate": (n_true / n_valid) if n_valid else None,
+    }
 
 
 def _compare_arrays(left: np.ndarray, right: np.ndarray | float, op: str) -> np.ndarray:
@@ -130,13 +171,19 @@ def _eval_node(
     node: dict[str, Any],
     feats_main: pd.DataFrame,
     aligned_1h: pd.DataFrame | None,
+    diagnostics: list[dict[str, Any]] | None = None,
+    path: str = "",
+    row_filter: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     if "not" in node:
-        t, f = _eval_node(node["not"], feats_main, aligned_1h)
+        t, f = _eval_node(node["not"], feats_main, aligned_1h, diagnostics, f"{path}.not", row_filter)
         return f, t
 
     if "all" in node:
-        children = [_eval_node(c, feats_main, aligned_1h) for c in node["all"]]
+        children = [
+            _eval_node(c, feats_main, aligned_1h, diagnostics, f"{path}.all[{i}]", row_filter)
+            for i, c in enumerate(node["all"])
+        ]
         t_out = children[0][0].copy()
         f_out = children[0][1].copy()
         for t_c, f_c in children[1:]:
@@ -145,7 +192,10 @@ def _eval_node(
         return t_out, f_out
 
     if "any" in node:
-        children = [_eval_node(c, feats_main, aligned_1h) for c in node["any"]]
+        children = [
+            _eval_node(c, feats_main, aligned_1h, diagnostics, f"{path}.any[{i}]", row_filter)
+            for i, c in enumerate(node["any"])
+        ]
         t_out = children[0][0].copy()
         f_out = children[0][1].copy()
         for t_c, f_c in children[1:]:
@@ -153,15 +203,98 @@ def _eval_node(
             f_out &= f_c
         return t_out, f_out
 
-    return _eval_leaf(node, feats_main, aligned_1h)
+    return _eval_leaf(node, feats_main, aligned_1h, diagnostics, path, row_filter)
+
+
+#: Comparisons that are constant by construction; each entry needs a reason.
+CONSTANT_SCAN_WHITELIST: dict[str, str] = {}
+
+#: Minimum number of valid rows before a comparison counts as constant.
+CONSTANT_SCAN_MIN_ROWS = 100
+
+
+def scan_constant_features(
+    registry: Sequence[FeatureSpec],
+    bars_sample: pd.DataFrame,
+    *,
+    min_rows: int = CONSTANT_SCAN_MIN_ROWS,
+) -> list[dict[str, Any]]:
+    """Find comparisons that cannot change truth value on the sample.
+
+    A leaf whose comparison is constant is a dead leaf: it silently produces
+    no trades instead of failing.  The classic case is ``close > donchian_high_N``
+    whose channel already contains the current bar, so it is never true.
+
+    Findings are ordered by severity: ``dead`` (an ordering comparison that is
+    constant) first, then ``trivial`` (an equality comparison that is constant).
+    """
+    findings: list[dict[str, Any]] = []
+    if bars_sample is None or len(bars_sample) == 0:
+        return findings
+
+    alias_columns = {
+        alias: col for alias, col in PRICE_COLUMN_MAP.items() if col in bars_sample.columns
+    }
+    if not alias_columns:
+        return findings
+
+    for spec in registry:
+        if not spec.enabled or spec.kind != "value" or spec.name not in bars_sample.columns:
+            continue
+        left = bars_sample[spec.name].to_numpy(dtype=np.float64, copy=False)
+        for alias, col in alias_columns.items():
+            right = bars_sample[col].to_numpy(dtype=np.float64, copy=False)
+            valid = np.isfinite(left) & np.isfinite(right)
+            n_valid = int(valid.sum())
+            if n_valid < min_rows:
+                continue
+            l_vals = left[valid]
+            r_vals = right[valid]
+            for left_name, right_name, l_side, r_side in (
+                (spec.name, alias, l_vals, r_vals),
+                (alias, spec.name, r_vals, l_vals),
+            ):
+                if left_name == right_name:
+                    continue
+                for op in ("gt", "gte", "lt", "lte", "eq", "ne"):
+                    outcome = _compare_arrays(l_side, r_side, op)
+                    if outcome.all():
+                        constant, severity = True, ("dead" if op in ("gt", "gte", "lt", "lte") else "trivial")
+                    elif not outcome.any():
+                        constant, severity = False, ("dead" if op in ("gt", "gte", "lt", "lte") else "trivial")
+                    else:
+                        continue
+                    key = f"{left_name}|{op}|{right_name}"
+                    if key in CONSTANT_SCAN_WHITELIST:
+                        continue
+                    findings.append({
+                        "left": left_name,
+                        "op": op,
+                        "right": right_name,
+                        "constant": constant,
+                        "always": "true" if constant else "false",
+                        "severity": severity,
+                        "n_valid": n_valid,
+                    })
+
+    findings.sort(key=lambda f: (f["severity"] != "dead", f["left"], f["op"], f["right"]))
+    return findings
 
 
 def compile(
     strategy: Strategy,
     feats_main: pd.DataFrame,
     feats_1h: pd.DataFrame | None = None,
+    *,
+    diagnostics: list[dict[str, Any]] | None = None,
+    row_filter: np.ndarray | None = None,
 ) -> Signals:
-    """Compile a validated Strategy into Kleene three-valued boolean Signals."""
+    """Compile a validated Strategy into Kleene three-valued boolean Signals.
+
+    When ``diagnostics`` is given, every leaf appends its trigger statistics
+    (valid rows, true rows, trigger rate) to that list.  ``row_filter``
+    restricts those statistics to the rows the run actually trades on.
+    """
     needed_1h: set[str] = set()
     for node in (*strategy.entry.values(), *strategy.exit.values()):
         _collect_1h_columns(node, needed_1h)
@@ -169,16 +302,16 @@ def compile(
     aligned_1h = _align_1h_to_main(feats_main, feats_1h, needed_1h)
     n = len(feats_main)
 
-    def _compile_branch(node: dict[str, Any] | None) -> np.ndarray:
+    def _compile_branch(node: dict[str, Any] | None, path: str) -> np.ndarray:
         if node is None:
             return np.zeros(n, dtype=bool)
-        t_mask, _ = _eval_node(node, feats_main, aligned_1h)
+        t_mask, _ = _eval_node(node, feats_main, aligned_1h, diagnostics, path, row_filter)
         return t_mask
 
     return Signals(
-        entry_long=_compile_branch(strategy.entry.get("long")),
-        entry_short=_compile_branch(strategy.entry.get("short")),
-        exit_long=_compile_branch(strategy.exit.get("long")),
-        exit_short=_compile_branch(strategy.exit.get("short")),
+        entry_long=_compile_branch(strategy.entry.get("long"), "entry.long"),
+        entry_short=_compile_branch(strategy.entry.get("short"), "entry.short"),
+        exit_long=_compile_branch(strategy.exit.get("long"), "exit.long"),
+        exit_short=_compile_branch(strategy.exit.get("short"), "exit.short"),
         timeframe_minutes=strategy.timeframe_minutes,
     )
