@@ -14,7 +14,7 @@
 - **R1 红队加固（五项轻量加固）**：坏 YAML 异常上下文彻底隔离、`duckdb.memory_limit` 格式校验、`features.keep_generations` 配置挂载与 DuckDB 透传、ingest 发布保护/孤儿清理/零匹配报错/audit sha256 校验、损坏 run 容错、非 21 标的告警；先红后绿补 9 项回归（`111 passed`）— commit `fa76e26`
 - **R1 红队加固收尾（P1-1/P1-2 + 契约 v0.2.25）**：发布失败写 `data/_ingest_incomplete.json` 且成功发布清理；`build_all` 在标记存在或未入 manifest 时抛 `NoData`（含 `instruments=[]`）；`doctor` 增加 `ingest_manifest` 检查、坏配置下仍打印完整检查表；`features.keep_generations ∈ {1, 2}`；新增 3 项回归（`114 passed`）— 本次提交 `fix(r1): block rebuild on incomplete ingest, isolate doctor audit, sync docs v0.2.25`
 
-- **Step 2 自适应多进程 + 105 列宽表**：`build_all` 改用 `spawn` 上下文 `ProcessPoolExecutor`（worker 数 `min(cpu_count, duckdb.threads)`，每 worker `threads=1/memory_limit=1GB` 读 PREP，异常清理新 generation 并保留旧指针）；`builtin_talib.yaml` 在原 25 列之上新增 80 列（BBANDS/DONCHIAN 含安全除零比率、NATR/MACD/STOCH/CCI/WILLR/ROC/DI/MFI/VOL_RATIO/长周期均线），`schema.SCALE_DEPENDENT_UNITS` 保持 `{price, price_delta}`；测试升级为注册表↔YAML 一致性 + 全量 unit/warmup/mid-only/1e-12 前缀不变性 + 子进程异常回滚 + 连接参数透传；`store.read_bars` 增加 `threads`/`memory_limit`；同步 `docs/interfaces.md` v0.2.26（**118 passed**）— 本提交
+- **Step 2 自适应多进程 + 105 列宽表**：`build_all` 改用 `spawn` 上下文 `ProcessPoolExecutor`（worker 数 `min(cpu_count, duckdb.threads)`，每 worker `threads=1/memory_limit=1GB` 读 PREP，异常清理新 generation 并保留旧指针）；`builtin_talib.yaml` 在原 25 列之上新增 80 列（BBANDS/DONCHIAN 含安全除零比率、NATR/MACD/STOCH/CCI/WILLR/ROC/DI/MFI/VOL_RATIO/长周期均线），`schema.SCALE_DEPENDENT_UNITS` 保持 `{price, price_delta}`；测试升级为注册表↔YAML 一致性 + 全量 unit/warmup/mid-only/1e-12 前缀不变性 + 子进程异常回滚 + 连接参数透传；`store.read_bars` 增加 `threads`/`memory_limit`；同步 `docs/interfaces.md` v0.2.26（**118 passed**）— commit `5e16183`
 
 ## 验证状态
 - `.venv/bin/python -m pytest -q`：**118 passed in 53.48s**（0 warnings）；
