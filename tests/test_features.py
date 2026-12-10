@@ -29,12 +29,12 @@ def _expected_specs() -> dict[str, tuple[str, int]]:
     for w in (12, 20, 24, 60):
         for part in ("upper", "mid", "lower"):
             exp[f"bb_{part}_{w}"] = ("price", w - 1)
-        for part in ("width", "pctb"):
-            exp[f"bb_{part}_{w}"] = ("ratio", w - 1)
+        exp[f"bb_width_{w}"] = ("band_width", w - 1)
+        exp[f"bb_pctb_{w}"] = ("ratio_pos", w - 1)
     for w in (12, 24, 48, 60, 120, 288):
         exp[f"donchian_high_{w}"] = ("price", w - 1)
         exp[f"donchian_low_{w}"] = ("price", w - 1)
-        exp[f"donchian_pos_{w}"] = ("ratio", w - 1)
+        exp[f"donchian_pos_{w}"] = ("ratio_pos", w - 1)
     for fast, slow, signal in ((12, 26, 9), (24, 52, 18)):
         suffix = f"{fast}_{slow}_{signal}"
         warmup = slow + signal - 2
@@ -47,10 +47,10 @@ def _expected_specs() -> dict[str, tuple[str, int]]:
         exp[f"stoch_d_{suffix}"] = ("osc100", warmup)
     for w in (12, 24, 60):
         exp[f"cci_{w}"] = ("osc", w - 1)
-        exp[f"willr_{w}"] = ("osc100", w - 1)
+        exp[f"willr_{w}"] = ("osc100_neg", w - 1)
         exp[f"plus_di_{w}"] = ("osc100", w)
         exp[f"minus_di_{w}"] = ("osc100", w)
-        exp[f"vol_ratio_{w}"] = ("ratio", w - 1)
+        exp[f"vol_ratio_{w}"] = ("vol_ratio", w - 1)
     for w in (14, 24, 60):
         exp[f"mfi_{w}"] = ("osc100", w)
     return exp
@@ -223,7 +223,11 @@ def test_builtin_registry_matches_yaml_units_and_schema_linkage() -> None:
     assert set(yaml_names) == set(by_name)
     yaml_by_name = {str(item["name"]): item for item in raw["features"]}
 
-    allowed_units = {"price", "price_delta", "osc100", "osc", "pct", "ratio", "bool"}
+    allowed_units = {
+        "price", "price_delta", "osc100", "osc100_neg", "osc", "pct",
+        "band_width", "vol_ratio", "ratio_pos", "bool",
+    }
+    assert "ratio" not in allowed_units
     assert schema.SCALE_DEPENDENT_UNITS == {"price", "price_delta"}
     for name, (exp_unit, exp_warmup) in expected.items():
         spec = by_name[name]
@@ -258,7 +262,7 @@ entry:
     all:
       - {feature: close, op: gt, ref: ema_12}
       - {feature: rsi_12, op: lt, value: 30}
-      - {feature: bb_width_20, op: gt, ref: donchian_pos_48}
+      - {feature: bb_pctb_20, op: gt, ref: donchian_pos_48}
       - {feature: natr_12, op: lt, ref: roc_60}
   short: null
 exit:
@@ -278,6 +282,9 @@ exit:
         "{feature: close, op: gt, ref: atr_12}",
         "{feature: rsi_12, op: gt, ref: atr_12}",
         "{feature: bb_width_20, op: gt, ref: natr_12}",
+        "{feature: rsi_12, op: gt, ref: willr_12}",
+        "{feature: bb_width_20, op: gt, ref: donchian_pos_48}",
+        "{feature: vol_ratio_12, op: gt, ref: bb_width_20}",
     ):
         bad_yaml = valid_yaml.replace("{feature: close, op: gt, ref: ema_12}", bad_leaf)
         with pytest.raises(UnitMismatch):
@@ -343,6 +350,30 @@ def test_ratio_features_handle_zero_denominators() -> None:
         assert np.all(np.isfinite(arr[warmup:])), name
 
 
+def test_degenerate_position_ratios_use_neutral_default() -> None:
+    bars = _make_bars_df(80)
+    flat = 1.2
+    for col in ("mid_o", "mid_h", "mid_l", "mid_c"):
+        bars[col] = flat
+    bars["volume"] = 0
+    reg = features.list_features()
+    feats = features.compute_table(bars, reg, tf=5)
+    warmups = {s.name: s.warmup_bars for s in reg}
+
+    # Zero-width channel/band: position is neutral (0.5), not zero.
+    for name in ("bb_pctb_20", "donchian_pos_48"):
+        arr = feats[name].to_numpy(dtype=np.float64)
+        warmup = warmups[name]
+        assert np.all(np.isnan(arr[:warmup]))
+        np.testing.assert_array_equal(arr[warmup:], np.full(len(bars) - warmup, 0.5))
+
+    # Other safe-ratio families keep their zero default.
+    for name in ("bb_width_20", "vol_ratio_12"):
+        arr = feats[name].to_numpy(dtype=np.float64)
+        warmup = warmups[name]
+        np.testing.assert_array_equal(arr[warmup:], np.zeros(len(bars) - warmup))
+
+
 def test_read_bars_forwards_connection_resource_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _ingest_fixture(tmp_path)
     calls: list[dict[str, object]] = []
@@ -365,23 +396,46 @@ def test_read_bars_forwards_connection_resource_limits(tmp_path: Path, monkeypat
     assert calls[0] == {"threads": None, "memory_limit": None}
 
 
-def test_build_all_worker_count_adapts_to_cpu_and_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(features.os, "cpu_count", lambda: 3)
-    assert features._worker_count() == 3
+def _write_test_config(threads: int) -> None:
     cfg_path = config.paths().root / "config.yml"
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     cfg_path.write_text(
-        "paths:\n  home: .\nduckdb:\n  threads: 2\n  memory_limit: 1GB\n",
+        f"paths:\n  home: .\nduckdb:\n  threads: {threads}\n  memory_limit: 1GB\n",
         encoding="utf-8",
     )
+
+
+def test_build_all_worker_count_prefers_cpu_affinity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(features.os, "cpu_count", lambda: 999)
+    monkeypatch.setattr(features.os, "sched_getaffinity", lambda pid: {0, 1, 2}, raising=False)
+    monkeypatch.setattr(features, "_MEMINFO_PATH", tmp_path / "no_meminfo")
+    assert features._worker_count() == 3
+    _write_test_config(2)
     assert features._worker_count() == 2
+
+
+def test_worker_count_caps_by_available_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(features.os, "sched_getaffinity", lambda pid: set(range(16)), raising=False)
+    meminfo = tmp_path / "meminfo"
+    monkeypatch.setattr(features, "_MEMINFO_PATH", meminfo)
+    _write_test_config(12)
+
+    # Each worker reserves ~2 GiB: 6 GiB available -> 3 workers.
+    meminfo.write_text("MemTotal: 20000000 kB\nMemAvailable: 6291456 kB\n", encoding="utf-8")
+    assert features._worker_count() == 3
+    # 3 GiB -> 1 worker; unparsable MemAvailable -> no memory cap.
+    meminfo.write_text("MemAvailable: 3145728 kB\n", encoding="utf-8")
+    assert features._worker_count() == 1
+    meminfo.write_text("MemAvailable: bogus kB\n", encoding="utf-8")
+    assert features._worker_count() == 12
 
 
 def test_build_all_worker_failure_rolls_back_in_multiprocess(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _ingest_fixture(tmp_path)
-    monkeypatch.setattr(features.os, "cpu_count", lambda: 2)
+    monkeypatch.setattr(features.os, "sched_getaffinity", lambda pid: {0, 1}, raising=False)
+    monkeypatch.setattr(features, "_MEMINFO_PATH", tmp_path / "no_meminfo")
     reg = [f for f in features.list_features() if f.name in {"ema_12", "sma_24"}]
 
     pools: list[int] = []

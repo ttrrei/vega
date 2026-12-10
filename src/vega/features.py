@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import multiprocessing
 import os
 import re
@@ -30,6 +31,8 @@ from vega.errors import (
 )
 from vega.schema import FeatureSpec
 from vega.store import _PREP_TOKEN
+
+_MEMINFO_PATH = Path("/proc/meminfo")
 
 
 def _load_yaml_specs(folder: Path) -> list[FeatureSpec]:
@@ -90,12 +93,12 @@ def compute_feature_set_id(registry: Sequence[FeatureSpec]) -> str:
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()[:12]
 
 
-def _safe_ratio(num: np.ndarray, den: np.ndarray) -> np.ndarray:
-    """Divide elementwise, keeping warmup NaN and mapping zero denominators to 0."""
+def _safe_ratio(num: np.ndarray, den: np.ndarray, default: float = 0.0) -> np.ndarray:
+    """Divide elementwise, keeping warmup NaN and using default for zero denominators."""
     out = np.full(den.shape, np.nan, dtype=np.float64)
     valid = np.isfinite(den) & (den != 0.0)
     np.divide(num, den, out=out, where=valid)
-    out[np.isfinite(den) & ~valid] = 0.0
+    out[np.isfinite(den) & ~valid] = default
     return out
 
 
@@ -134,7 +137,9 @@ def _eval_talib_feature(
         if output == "width":
             return _safe_ratio(np.asarray(upper - lower, dtype=np.float64), mid)
         if output == "pctb":
-            return _safe_ratio(c - lower, np.asarray(upper - lower, dtype=np.float64))
+            return _safe_ratio(
+                c - lower, np.asarray(upper - lower, dtype=np.float64), default=0.5
+            )
     if func_name == "DONCHIAN":
         high = np.asarray(talib.MAX(h, **params), dtype=np.float64)
         low = np.asarray(talib.MIN(l, **params), dtype=np.float64)
@@ -143,7 +148,7 @@ def _eval_talib_feature(
         if output == "low":
             return low
         if output == "pos":
-            return _safe_ratio(c - low, high - low)
+            return _safe_ratio(c - low, high - low, default=0.5)
     if func_name == "MACD":
         line, signal, hist = talib.MACD(c, **params)
         if output == "line":
@@ -268,8 +273,29 @@ def _keep_generations() -> int:
         raise
 
 
+def _memory_worker_cap() -> int:
+    """Reserve ~2 GiB per worker from MemAvailable; no cap when unavailable."""
+    try:
+        text = _MEMINFO_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return 2**31
+    for line in text.splitlines():
+        if not line.startswith("MemAvailable:"):
+            continue
+        parts = line.split()
+        if len(parts) >= 2:
+            try:
+                kb = float(parts[1])
+            except ValueError:
+                break
+            if math.isfinite(kb) and kb >= 0.0:
+                return max(1, int((kb / 1024.0 / 1024.0) // 2))
+        break
+    return 2**31
+
+
 def _worker_count() -> int:
-    """Adaptive pool size: never exceed configured DuckDB threads."""
+    """Adaptive pool size bounded by CPU affinity, config, and available memory."""
     try:
         cfg_threads = config.load().duckdb_threads
     except VegaError as exc:
@@ -277,7 +303,12 @@ def _worker_count() -> int:
             cfg_threads = 12
         else:
             raise
-    return min(os.cpu_count() or 4, cfg_threads)
+    cpu = (
+        len(os.sched_getaffinity(0))
+        if hasattr(os, "sched_getaffinity")
+        else (os.cpu_count() or 4)
+    )
+    return max(1, min(cpu, cfg_threads, _memory_worker_cap()))
 
 
 def _build_instrument(task: tuple[int, str, Path], registry: Sequence[FeatureSpec]) -> None:

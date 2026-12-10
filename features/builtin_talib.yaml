@@ -355,7 +355,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: band_width
     warmup_bars: 11
     enabled: true
     params: {func: BBANDS, timeperiod: 12, nbdev: 2.0, output: width}
@@ -364,7 +364,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: ratio_pos
     warmup_bars: 11
     enabled: true
     params: {func: BBANDS, timeperiod: 12, nbdev: 2.0, output: pctb}
@@ -400,7 +400,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: band_width
     warmup_bars: 19
     enabled: true
     params: {func: BBANDS, timeperiod: 20, nbdev: 2.0, output: width}
@@ -409,7 +409,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: ratio_pos
     warmup_bars: 19
     enabled: true
     params: {func: BBANDS, timeperiod: 20, nbdev: 2.0, output: pctb}
@@ -445,7 +445,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: band_width
     warmup_bars: 23
     enabled: true
     params: {func: BBANDS, timeperiod: 24, nbdev: 2.0, output: width}
@@ -454,7 +454,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: ratio_pos
     warmup_bars: 23
     enabled: true
     params: {func: BBANDS, timeperiod: 24, nbdev: 2.0, output: pctb}
@@ -490,7 +490,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: band_width
     warmup_bars: 59
     enabled: true
     params: {func: BBANDS, timeperiod: 60, nbdev: 2.0, output: width}
@@ -499,7 +499,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: ratio_pos
     warmup_bars: 59
     enabled: true
     params: {func: BBANDS, timeperiod: 60, nbdev: 2.0, output: pctb}
@@ -528,7 +528,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: ratio_pos
     warmup_bars: 11
     enabled: true
     params: {func: DONCHIAN, timeperiod: 12, output: pos}
@@ -555,7 +555,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: ratio_pos
     warmup_bars: 23
     enabled: true
     params: {func: DONCHIAN, timeperiod: 24, output: pos}
@@ -582,7 +582,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: ratio_pos
     warmup_bars: 47
     enabled: true
     params: {func: DONCHIAN, timeperiod: 48, output: pos}
@@ -609,7 +609,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: ratio_pos
     warmup_bars: 59
     enabled: true
     params: {func: DONCHIAN, timeperiod: 60, output: pos}
@@ -636,7 +636,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: ratio_pos
     warmup_bars: 119
     enabled: true
     params: {func: DONCHIAN, timeperiod: 120, output: pos}
@@ -663,7 +663,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: ratio_pos
     warmup_bars: 287
     enabled: true
     params: {func: DONCHIAN, timeperiod: 288, output: pos}
@@ -842,7 +842,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: osc100
+    unit: osc100_neg
     warmup_bars: 11
     enabled: true
     params: {func: WILLR, timeperiod: 12}
@@ -851,7 +851,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: osc100
+    unit: osc100_neg
     warmup_bars: 23
     enabled: true
     params: {func: WILLR, timeperiod: 24}
@@ -860,7 +860,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: osc100
+    unit: osc100_neg
     warmup_bars: 59
     enabled: true
     params: {func: WILLR, timeperiod: 60}
@@ -1001,7 +1001,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: vol_ratio
     warmup_bars: 11
     enabled: true
     params: {func: VOL_RATIO, timeperiod: 12}
@@ -1010,7 +1010,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: vol_ratio
     warmup_bars: 23
     enabled: true
     params: {func: VOL_RATIO, timeperiod: 24}
@@ -1019,7 +1019,7 @@ features:
     source: talib
     timeframe: both
     kind: value
-    unit: ratio
+    unit: vol_ratio
     warmup_bars: 59
     enabled: true
     params: {func: VOL_RATIO, timeperiod: 60}
