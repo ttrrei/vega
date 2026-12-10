@@ -107,12 +107,34 @@ def compute_feature_set_id(registry: Sequence[FeatureSpec]) -> str:
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()[:12]
 
 
-def _safe_ratio(num: np.ndarray, den: np.ndarray, default: float = 0.0) -> np.ndarray:
-    """Divide elementwise, keeping warmup NaN and using default for zero denominators."""
-    out = np.full(den.shape, np.nan, dtype=np.float64)
+#: Relative size below which a denominator counts as degenerate.
+DEGENERATE_EPS = 1e-9
+
+#: TA-Lib functions whose native value misleads on a flat window.
+_FLAT_WINDOW_FUNCS = frozenset({"WILLR", "STOCH", "MFI", "CCI"})
+
+
+def _safe_ratio(
+    num: np.ndarray,
+    den: np.ndarray,
+    *,
+    scale: np.ndarray | float | None = None,
+    eps: float = DEGENERATE_EPS,
+) -> np.ndarray:
+    """Divide elementwise; a degenerate denominator yields NaN (unknown).
+
+    A denominator that is zero, non-finite, or negligible against the price
+    scale carries no meaning: the quotient would be a numerical artefact (a
+    flat stretch produced ratios of 1e101 because ATR decays towards zero but
+    never reaches it), so the cell is reported as unknown rather than as a
+    number.  ``scale`` is the reference magnitude (the price, normally).
+    """
+    out = np.full(np.shape(den), np.nan, dtype=np.float64)
     valid = np.isfinite(den) & (den != 0.0)
+    if scale is not None:
+        reference = np.abs(np.asarray(scale, dtype=np.float64))
+        valid = valid & (np.abs(den) > eps * reference)
     np.divide(num, den, out=out, where=valid)
-    out[np.isfinite(den) & ~valid] = default
     return out
 
 
@@ -134,7 +156,7 @@ def _eval_donchian(
     if output == "low":
         return low
     if output == "pos":
-        return _safe_ratio(c - low, high - low, default=0.5)
+        return _safe_ratio(c - low, high - low, scale=c)
     raise ValueError(f"Unsupported Donchian output '{output}'")
 
 
@@ -197,6 +219,7 @@ def _eval_dist_ema(
     return _safe_ratio(
         c - talib.EMA(c, timeperiod=period),
         talib.ATR(h, l, c, timeperiod=period),
+        scale=c,
     )
 
 
@@ -213,7 +236,7 @@ def _eval_sep_ema(
     fast = int(params["fastperiod"])
     slow = int(params["slowperiod"])
     separation = talib.EMA(c, timeperiod=fast) - talib.EMA(c, timeperiod=slow)
-    return _safe_ratio(separation, talib.ATR(h, l, c, timeperiod=slow))
+    return _safe_ratio(separation, talib.ATR(h, l, c, timeperiod=slow), scale=c)
 
 
 def _eval_vol_regime(
@@ -231,7 +254,7 @@ def _eval_vol_regime(
     return _safe_ratio(
         talib.ATR(h, l, c, timeperiod=short),
         talib.ATR(h, l, c, timeperiod=long),
-        default=1.0,
+        scale=c,
     )
 
 
@@ -248,7 +271,7 @@ def _eval_roc_atr(
     period = int(params["timeperiod"])
     previous = np.full(len(c), np.nan, dtype=np.float64)
     previous[period:] = c[:-period]
-    return _safe_ratio(c - previous, talib.ATR(h, l, c, timeperiod=period))
+    return _safe_ratio(c - previous, talib.ATR(h, l, c, timeperiod=period), scale=c)
 
 
 #: Feature functions Vega computes itself rather than delegating to TA-Lib.
@@ -338,6 +361,17 @@ def _select_abstract_output(
     )
 
 
+def _flat_window_mask(func_name: str, params: dict[str, Any], h: np.ndarray, l: np.ndarray) -> np.ndarray:
+    """True where the indicator window has no price range at all."""
+    if func_name == "STOCH":
+        period = int(params.get("fastk_period", params.get("slowk_period", 14)))
+    else:
+        period = int(params["timeperiod"])
+    high = np.asarray(talib.MAX(h, timeperiod=period), dtype=np.float64)
+    low = np.asarray(talib.MIN(l, timeperiod=period), dtype=np.float64)
+    return high == low
+
+
 def _eval_talib_feature(
     spec: FeatureSpec,
     o: np.ndarray,
@@ -374,9 +408,15 @@ def _eval_talib_feature(
         mid = _select_abstract_output(func, outputs, "mid", spec.name, func_name)
         lower = _select_abstract_output(func, outputs, "lower", spec.name, func_name)
         if output == "width":
-            return _safe_ratio(upper - lower, mid)
-        return _safe_ratio(c - lower, upper - lower, default=0.5)
-    return _select_abstract_output(func, outputs, output, spec.name, func_name)
+            return _safe_ratio(upper - lower, mid, scale=mid)
+        return _safe_ratio(c - lower, upper - lower, scale=c)
+    value = _select_abstract_output(func, outputs, output, spec.name, func_name)
+    if func_name in _FLAT_WINDOW_FUNCS:
+        # On a window without any price range the native value is a polarity
+        # trap: WILLR reads 0 (most overbought), STOCH and MFI read 0 (most
+        # oversold).  Report the cell as unknown instead.
+        value = np.where(_flat_window_mask(func_name, params, h, l), np.nan, value)
+    return value
 
 
 def compute_table(

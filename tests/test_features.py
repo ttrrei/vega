@@ -359,7 +359,8 @@ def test_builtin_all_features_warmup_prefix_invariance_and_mid_only() -> None:
         )
 
 
-def test_ratio_features_handle_zero_denominators() -> None:
+def test_ratio_features_report_degenerate_denominators_as_unknown() -> None:
+    """A degenerate denominator is unknown, not a neutral number (A7)."""
     bars = _make_bars_df(80)
     bars["mid_o"] = 1.2
     bars["mid_h"] = 1.2
@@ -368,14 +369,23 @@ def test_ratio_features_handle_zero_denominators() -> None:
     bars["volume"] = 0
     reg = features.list_features()
     feats = features.compute_table(bars, reg, tf=5)
-    for name in ("bb_width_12", "bb_pctb_12", "donchian_pos_12", "vol_ratio_12"):
+    warmups = {s.name: s.warmup_bars for s in reg}
+
+    # Zero denominator -> unknown.
+    for name in ("bb_pctb_12", "donchian_pos_12", "vol_ratio_12"):
         arr = feats[name].to_numpy(dtype=np.float64)
-        warmup = {s.name: s.warmup_bars for s in reg}[name]
+        warmup = warmups[name]
         assert np.all(np.isnan(arr[:warmup]))
-        assert np.all(np.isfinite(arr[warmup:])), name
+        assert np.all(np.isnan(arr[warmup:])), name
+
+    # The band width is well defined on a flat band: zero bandwidth.
+    width = feats["bb_width_12"].to_numpy(dtype=np.float64)
+    assert np.all(np.isnan(width[:warmups["bb_width_12"]]))
+    assert np.all(np.isfinite(width[warmups["bb_width_12"]:]))
 
 
-def test_degenerate_position_ratios_use_neutral_default() -> None:
+def test_degenerate_position_ratios_are_unknown_not_neutral() -> None:
+    """A zero-width channel has no position: report it as unknown (A7)."""
     bars = _make_bars_df(80)
     flat = 1.2
     for col in ("mid_o", "mid_h", "mid_l", "mid_c"):
@@ -385,18 +395,18 @@ def test_degenerate_position_ratios_use_neutral_default() -> None:
     feats = features.compute_table(bars, reg, tf=5)
     warmups = {s.name: s.warmup_bars for s in reg}
 
-    # Zero-width channel/band: position is neutral (0.5), not zero.
+    # Zero-width channel/band: the position is unknown, not a neutral 0.5.
     for name in ("bb_pctb_20", "donchian_pos_48"):
         arr = feats[name].to_numpy(dtype=np.float64)
         warmup = warmups[name]
         assert np.all(np.isnan(arr[:warmup]))
-        np.testing.assert_array_equal(arr[warmup:], np.full(len(bars) - warmup, 0.5))
+        assert np.all(np.isnan(arr[warmup:])), name
 
-    # Other safe-ratio families keep their zero default.
-    for name in ("bb_width_20", "vol_ratio_12"):
-        arr = feats[name].to_numpy(dtype=np.float64)
-        warmup = warmups[name]
-        np.testing.assert_array_equal(arr[warmup:], np.zeros(len(bars) - warmup))
+    # The band width is well defined on a flat band: zero bandwidth.
+    width = feats["bb_width_20"].to_numpy(dtype=np.float64)
+    np.testing.assert_array_equal(
+        width[warmups["bb_width_20"]:], np.zeros(len(bars) - warmups["bb_width_20"])
+    )
 
 
 def test_abstract_dispatcher_matches_direct_talib_calls() -> None:
@@ -485,7 +495,8 @@ def test_feature_set_id_covers_vega_side_implementations() -> None:
     assert features._impl_digest("EMA") == ""
 
 
-def test_atr_normalized_features_finite_on_flat_bars_and_unit_isolation() -> None:
+def test_atr_normalized_features_are_unknown_on_flat_bars_and_unit_isolation() -> None:
+    """ATR-normalized ratios are unknown when the market does not move (A7)."""
     bars = _make_bars_df(80)
     for col in ("mid_o", "mid_h", "mid_l", "mid_c"):
         bars[col] = 1.2
@@ -498,13 +509,8 @@ def test_atr_normalized_features_finite_on_flat_bars_and_unit_isolation() -> Non
         arr = feats[name].to_numpy(dtype=np.float64)
         warmup = warmups[name]
         assert np.all(np.isnan(arr[:warmup])), name
-        assert np.isfinite(arr[warmup:]).all(), name
+        assert np.all(np.isnan(arr[warmup:])), name
         assert not np.isinf(arr).any(), name
-    for name in ("dist_ema_12", "sep_ema_6_24", "roc_atr_6"):
-        arr = feats[name].to_numpy(dtype=np.float64)
-        np.testing.assert_array_equal(arr[warmups[name]:], 0.0)
-    vol = feats["vol_regime_6_24"].to_numpy(dtype=np.float64)
-    np.testing.assert_array_equal(vol[warmups["vol_regime_6_24"]:], 1.0)
 
     valid_yaml = """
 name: r2_atr_dist_probe
@@ -874,3 +880,46 @@ def test_constant_scanner_flags_dead_breakout_comparisons() -> None:
     # The previous-bar bound is not dead: a breakout can fire on it.
     assert ("close", "gt", "donchian_high_prev_48") not in dead
     assert ("close", "gt", "ema_12") not in dead
+
+
+def test_flat_stretch_cannot_explode_the_atr_normalized_features() -> None:
+    """A long flat stretch must not produce numerical artefacts (A7)."""
+    n = 4000
+    rng = np.random.default_rng(7)
+    pre = 100.0 * np.exp(np.cumsum(rng.normal(0, 2e-3, 1000)))
+    flat = np.full(3000, pre[-1])
+    close = np.r_[pre, flat]
+    bars = _bars_from_quotes(close)
+
+    reg = [
+        f for f in features.list_features()
+        if f.name in {"dist_ema_12", "sep_ema_6_24", "roc_atr_6", "vol_regime_6_24"}
+    ]
+    feats = features.compute_table(bars, reg, tf=5)
+
+    for name in ("dist_ema_12", "sep_ema_6_24", "roc_atr_6", "vol_regime_6_24"):
+        arr = feats[name].to_numpy(dtype=np.float64)
+        finite = arr[np.isfinite(arr)]
+        assert finite.size > 0, name
+        assert np.max(np.abs(finite)) < 1e3, (name, float(np.max(np.abs(finite))))
+        assert not np.isinf(arr).any(), name
+
+
+def test_flat_window_indicators_do_not_flip_polarity() -> None:
+    """On a flat window WILLR/STOCH/MFI/CCI must not claim opposite extremes (A7)."""
+    n = 300
+    flat = np.full(n, 1.2)
+    bars = _bars_from_quotes(flat)
+
+    reg = [
+        f for f in features.list_features()
+        if f.name in {"willr_12", "stoch_k_14_3_3", "mfi_14", "cci_12"}
+    ]
+    feats = features.compute_table(bars, reg, tf=5)
+    warmups = {s.name: s.warmup_bars for s in reg}
+
+    for name in ("willr_12", "stoch_k_14_3_3", "mfi_14", "cci_12"):
+        arr = feats[name].to_numpy(dtype=np.float64)
+        warmup = warmups[name]
+        assert np.all(np.isnan(arr[:warmup])), name
+        assert np.all(np.isnan(arr[warmup:])), name
