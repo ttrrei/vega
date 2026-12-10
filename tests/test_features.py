@@ -14,7 +14,16 @@ import pytest
 import talib
 
 from vega import config, data, features, schema, store
-from vega.errors import BadPrice, BuildBusy, DuplicateFeature, FeaturesBuilding, NoData, UnitMismatch
+from vega.errors import (
+    BadPrice,
+    BuildBusy,
+    DuplicateFeature,
+    FeatureSourceUnsupported,
+    FeaturesBuilding,
+    NoData,
+    UnitMismatch,
+    UnsupportedTimeframe,
+)
 
 
 def _expected_specs() -> dict[str, tuple[str, int]]:
@@ -666,3 +675,71 @@ def test_abstract_dispatcher_rejects_unknown_output_alias() -> None:
     )
     out = features.compute_table(bars, [good], tf=5)
     assert "macd_alias_ok" in out.columns
+
+
+def test_build_all_rejects_unsupported_timeframes(tmp_path: Path) -> None:
+    """A generation must cover both supported timeframes (A5.3)."""
+    _ingest_fixture(tmp_path, n_minutes=300)
+    reg = [f for f in features.list_features() if f.name in {"ema_12"}]
+
+    with pytest.raises(UnsupportedTimeframe):
+        features.build_all(tfs=(5,), instruments=["EUR_USD"], registry=reg)
+    with pytest.raises(UnsupportedTimeframe):
+        features.build_all(tfs=(15,), instruments=["EUR_USD"], registry=reg)
+    with pytest.raises(UnsupportedTimeframe):
+        features.build_all(tfs=(5, 60, 15), instruments=["EUR_USD"], registry=reg)
+
+
+def test_build_all_rejects_unimplemented_sources_before_taking_the_lock(tmp_path: Path) -> None:
+    """`source: python` must fail before the build starts, not mid-generation (B1)."""
+    _ingest_fixture(tmp_path, n_minutes=300)
+    reg = [
+        schema.FeatureSpec(
+            name="alpha_demo",
+            source="python",
+            timeframe="both",
+            kind="value",
+            unit="atr_dist",
+            warmup_bars=0,
+            module="alpha_demo:compute",
+        )
+    ]
+
+    with pytest.raises(FeatureSourceUnsupported):
+        features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=reg)
+
+    # No lock and no generation were created.
+    assert not config.paths().features_lock.exists()
+    assert not config.paths().features_generations.exists()
+
+
+def test_build_clears_a_dead_lock_and_removes_orphan_generations(tmp_path: Path) -> None:
+    """A lock left by a dead build is taken over; orphan generations are dropped (B6)."""
+    _ingest_fixture(tmp_path, n_minutes=300)
+    reg = [f for f in features.list_features() if f.name in {"ema_12", "sma_24"}]
+
+    lock = config.paths().features_lock
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("999999999\n", encoding="utf-8")  # PID that cannot be alive
+
+    orphan = config.paths().features_generations / "g0099"
+    (orphan / "5m").mkdir(parents=True)
+    (orphan / "5m" / "EUR_USD.parquet").write_bytes(b"stale")
+
+    rep = features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=reg)
+    assert rep["state"] == "ready"
+    assert not orphan.exists()
+    assert not lock.exists()
+
+
+def test_build_keeps_the_lock_when_the_holder_is_alive(tmp_path: Path) -> None:
+    """A lock held by a live process must not be stolen (B6)."""
+    _ingest_fixture(tmp_path, n_minutes=300)
+    reg = [f for f in features.list_features() if f.name in {"ema_12"}]
+
+    lock = config.paths().features_lock
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text(f"{os.getpid()}\n", encoding="utf-8")
+
+    with pytest.raises(BuildBusy):
+        features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=reg)

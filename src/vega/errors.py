@@ -77,6 +77,14 @@ class DuplicateFeature(VegaError):
     code = "DuplicateFeature"
 
 
+class UnsupportedTimeframe(VegaError):
+    code = "UnsupportedTimeframe"
+
+
+class FeatureSourceUnsupported(VegaError):
+    code = "FeatureSourceUnsupported"
+
+
 # strategy (schema / compiler)
 class StrategyError(VegaError):
     """Strategy parse or compile error carrying a YAML node path."""

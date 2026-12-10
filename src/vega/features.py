@@ -26,9 +26,11 @@ from vega.errors import (
     BadPrice,
     BuildBusy,
     DuplicateFeature,
+    FeatureSourceUnsupported,
     MissingColumns,
     NoData,
     PartialBuild,
+    UnsupportedTimeframe,
     VegaError,
 )
 from vega.schema import FeatureSpec
@@ -475,6 +477,8 @@ def _worker_count() -> int:
 def _build_instrument(task: tuple[int, str, Path], registry: Sequence[FeatureSpec]) -> None:
     """Build one (timeframe, instrument) parquet inside a worker process."""
     tf, inst, generation_dir = task
+    if tf not in (5, 60):
+        raise ValueError(f"Unsupported timeframe: {tf}")
     bars = store.read_bars(
         inst,
         tf,
@@ -486,6 +490,45 @@ def _build_instrument(task: tuple[int, str, Path], registry: Sequence[FeatureSpe
     feats = compute_table(bars, registry, tf)
     tf_label = "5m" if tf == 5 else "1h"
     feats.to_parquet(generation_dir / tf_label / f"{inst}.parquet", index=False)
+
+
+def _lock_holder_is_gone(lock_path: Path) -> bool:
+    """True when the lock file names a process that no longer exists.
+
+    An unreadable or malformed lock is treated as *held*: only a lock whose
+    owner is provably gone may be taken over.
+    """
+    try:
+        pid = int(lock_path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        # Alive, but owned by another user: never steal its lock.
+        return False
+    except OSError:
+        return False
+    return False
+
+
+def _acquire_build_lock(lock_path: Path) -> None:
+    """Take the exclusive build lock, clearing a lock left by a dead process."""
+    for attempt in (0, 1):
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError as exc:
+            if attempt == 1 or not _lock_holder_is_gone(lock_path):
+                raise BuildBusy("Feature build lock already held") from exc
+            lock_path.unlink(missing_ok=True)
+            continue
+        os.write(fd, f"{os.getpid()}\n".encode("utf-8"))
+        os.close(fd)
+        return
 
 
 def build_all(
@@ -501,6 +544,23 @@ def build_all(
     layout = config.paths()
     reg = list(registry) if registry is not None else list_features()
     fset_id = compute_feature_set_id(reg)
+
+    normalized_tfs = tuple(sorted({int(tf) for tf in tfs}))
+    if normalized_tfs != (5, 60):
+        raise UnsupportedTimeframe(
+            f"Feature build covers the (5, 60) timeframe pair, got {normalized_tfs}"
+        )
+
+    unsupported_sources = sorted(
+        {spec.source for spec in reg if spec.enabled and spec.source != "talib"}
+    )
+    if unsupported_sources:
+        # Fail before the lock is taken: a half-built generation would cost a
+        # full rebuild cycle before it failed.
+        raise FeatureSourceUnsupported(
+            f"Feature source(s) {', '.join(unsupported_sources)} are not implemented yet "
+            "(R3); the feature build was aborted before any work started"
+        )
 
     all_insts = sorted(set(store.list_instruments(split=store.Split.PREP, _token=_PREP_TOKEN)))
     if (layout.data / "_ingest_incomplete.json").is_file():
@@ -523,12 +583,7 @@ def build_all(
 
     lock_path = layout.features_lock
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.write(fd, f"{os.getpid()}\n".encode("utf-8"))
-        os.close(fd)
-    except FileExistsError as exc:
-        raise BuildBusy("Feature build lock already held") from exc
+    _acquire_build_lock(lock_path)
 
     generation_id = _next_generation_id(layout)
     generation_dir = layout.features_generations / generation_id
@@ -537,10 +592,16 @@ def build_all(
     try:
         if generation_dir.exists():
             shutil.rmtree(generation_dir)
-        for tf in tfs:
+        # Drop generations left behind by a killed build: the lock is held, so
+        # no other build can own them.
+        keep_orphans = {generation_id}
+        if previous_generation_id:
+            keep_orphans.add(previous_generation_id)
+        _cleanup_generations(layout, keep_orphans)
+        for tf in normalized_tfs:
             (generation_dir / ("5m" if tf == 5 else "1h")).mkdir(parents=True, exist_ok=True)
 
-        tasks = [(tf, inst, generation_dir) for tf in tfs for inst in target_insts]
+        tasks = [(tf, inst, generation_dir) for tf in normalized_tfs for inst in target_insts]
         pool_context = multiprocessing.get_context("spawn")
         with ProcessPoolExecutor(max_workers=_worker_count(), mp_context=pool_context) as pool:
             futures = [pool.submit(_build_instrument, task, reg) for task in tasks]

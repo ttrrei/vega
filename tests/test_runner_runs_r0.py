@@ -7,8 +7,10 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from vega import config, data, features, runner, runs, store
-from vega.errors import FeaturesBuilding, FeaturesChanged, WrongSplit
+from dataclasses import replace
+
+from vega import config, data, features, runner, runs, schema, store
+from vega.errors import FeaturesBuilding, FeaturesChanged, FeaturesStale, WrongSplit
 
 R0_STRATEGY_YAML = """
 name: r0_ema_sma_01
@@ -183,3 +185,58 @@ def test_runner_manifest_checks_and_runs_rejects_holdout_split(tmp_path: Path) -
     with unittest.mock.patch.object(store, "coverage", side_effect=_mutate_manifest_during_cov):
         with pytest.raises(FeaturesChanged):
             runner.run(R0_STRATEGY_YAML, split=store.Split.RESEARCH, instruments=["EUR_USD"], registry=reg)
+
+
+def test_runner_refuses_a_registry_that_differs_from_the_published_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run must not mix two feature sets (A4)."""
+    zpath = tmp_path / "r0_eur.zip"
+    _build_r0_m1_zip(zpath)
+    data.ingest(zpath, instruments=["EUR_USD"])
+    reg = [
+        f for f in features.list_features()
+        if f.name in {"ema_12", "sma_24", "dist_ema_12"}
+    ]
+    features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=reg)
+
+    # The published registry runs.
+    runner.run(R0_STRATEGY_YAML, split=store.Split.RESEARCH, instruments=["EUR_USD"], registry=reg)
+
+    # 1) A changed feature parameter changes the feature set id.
+    tweaked = [
+        replace(f, params={**(f.params or {}), "timeperiod": 13}) if f.name == "ema_12" else f
+        for f in reg
+    ]
+    with pytest.raises(FeaturesStale):
+        runner.run(
+            R0_STRATEGY_YAML, split=store.Split.RESEARCH, instruments=["EUR_USD"], registry=tweaked
+        )
+
+    # 2) A newly added feature changes the feature set id.
+    extended = reg + [
+        schema.FeatureSpec(
+            name="extra_probe",
+            source="talib",
+            timeframe="both",
+            kind="value",
+            unit="osc100",
+            warmup_bars=5,
+            params={"func": "RSI", "timeperiod": 6},
+        )
+    ]
+    with pytest.raises(FeaturesStale):
+        runner.run(
+            R0_STRATEGY_YAML, split=store.Split.RESEARCH, instruments=["EUR_USD"], registry=extended
+        )
+
+    # 3) A changed Vega-side implementation changes the feature set id.
+    def _altered_dist_ema(*args: object, **kwargs: object) -> None:
+        return None
+
+    monkeypatch.setitem(features._SPECIAL_IMPLS, "DIST_EMA", _altered_dist_ema)
+    features._IMPL_DIGEST_CACHE.clear()
+    with pytest.raises(FeaturesStale):
+        runner.run(
+            R0_STRATEGY_YAML, split=store.Split.RESEARCH, instruments=["EUR_USD"], registry=reg
+        )

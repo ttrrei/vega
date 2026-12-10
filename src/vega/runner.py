@@ -136,6 +136,15 @@ def run(
             "Features were built from a different data snapshot "
             f"({m_start.get('source_data_id')} != {m_start.get('data_id')})"
         )
+    # The published generation must have been built from the registry this run
+    # compiles against; otherwise the run silently mixes two feature sets.
+    expected_feature_set_id = features.compute_feature_set_id(reg)
+    if m_start.get("feature_set_id") != expected_feature_set_id:
+        raise FeaturesStale(
+            "Published features were built from a different feature registry "
+            f"({m_start.get('feature_set_id')} != {expected_feature_set_id}); "
+            "rebuild the feature generation before running"
+        )
 
     window = _research_window()
     target_universe = list(instruments) if instruments is not None else store.list_instruments(split=sp)
