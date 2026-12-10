@@ -174,12 +174,24 @@ def test_runner_projection_per_tf_and_byte_for_byte_equivalence(
     orig_read = store.read_features
     recorded_calls: list[tuple[int, list[str] | None]] = []
 
-    def _spy_read(inst: str, tf: int, split=store.Split.RESEARCH, *, columns=None, _token=None):
+    def _spy_read(
+        inst: str, tf: int, split=store.Split.RESEARCH, *, columns=None, _token=None,
+        generation_dir=None,
+    ):
         recorded_calls.append((tf, list(columns) if columns is not None else None))
-        return orig_read(inst, tf, split=split, columns=columns, _token=_token)
+        return orig_read(
+            inst, tf, split=split, columns=columns, _token=_token,
+            generation_dir=generation_dir,
+        )
 
-    def _full_read(inst: str, tf: int, split=store.Split.RESEARCH, *, columns=None, _token=None):
-        return orig_read(inst, tf, split=split, columns=None, _token=_token)
+    def _full_read(
+        inst: str, tf: int, split=store.Split.RESEARCH, *, columns=None, _token=None,
+        generation_dir=None,
+    ):
+        return orig_read(
+            inst, tf, split=split, columns=None, _token=_token,
+            generation_dir=generation_dir,
+        )
 
     # Case A: 5m primary + tf:60 auxiliary features
     with monkeypatch.context() as m:

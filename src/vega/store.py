@@ -131,15 +131,18 @@ def _read_layer_parquet(
     _token: Any = None,
     threads: int | None = None,
     memory_limit: str | None = None,
+    generation_dir: Path | None = None,
 ) -> pd.DataFrame:
     _check_split_access(split, _token)
     layout = config.paths()
-    generation_dir: Path | None = None
 
     if is_features:
         # Feature tables are read straight from the published generation, so a
         # pointer switch can never be observed half-way by a reader (D-H1).
-        generation_dir = features_generation_dir(layout)
+        # A caller may pin a generation explicitly (the runner does) so that a
+        # rebuild during the run cannot mix two generations.
+        if generation_dir is None:
+            generation_dir = features_generation_dir(layout)
         if generation_dir is None or not generation_dir.is_dir():
             raise FeaturesBuilding("No published feature generation")
         generation_manifest = generation_dir / "_manifest.json"
@@ -244,8 +247,13 @@ def read_features(
     *,
     columns: Sequence[str] | None = None,
     _token: Any = None,
+    generation_dir: Path | None = None,
 ) -> pd.DataFrame:
-    """Read feature table for an instrument within the allowed split."""
+    """Read feature table for an instrument within the allowed split.
+
+    ``generation_dir`` pins the generation to read from; without it the
+    published pointer is resolved on every call.
+    """
     return _read_layer_parquet(
         inst,
         tf,
@@ -253,6 +261,7 @@ def read_features(
         is_features=True,
         columns=columns,
         _token=_token,
+        generation_dir=generation_dir,
     )
 
 

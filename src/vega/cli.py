@@ -91,7 +91,9 @@ def _find_incomplete_runs(runs_root: Path) -> list[str]:
 def _find_stale_locks(layout: config.VegaPaths) -> list[str]:
     locks: list[str] = []
     if layout.features_lock.exists():
-        locks.append(str(layout.features_lock))
+        holder = features._lock_holder_is_gone(layout.features_lock)
+        suffix = " (holder process is gone; the next build takes it over)" if holder else ""
+        locks.append(f"{layout.features_lock}{suffix}")
     if layout.patches.is_dir():
         for lock_file in sorted(layout.patches.glob("*/*/.lock")):
             locks.append(str(lock_file))

@@ -923,3 +923,29 @@ def test_flat_window_indicators_do_not_flip_polarity() -> None:
         warmup = warmups[name]
         assert np.all(np.isnan(arr[:warmup])), name
         assert np.all(np.isnan(arr[warmup:])), name
+
+
+def test_read_features_can_pin_a_generation(tmp_path: Path) -> None:
+    """A run must read one generation even if the pointer moves (A8)."""
+    _ingest_fixture(tmp_path, n_minutes=300)
+    narrow = [f for f in features.list_features() if f.name == "ema_12"]
+    wide = [f for f in features.list_features() if f.name in {"ema_12", "sma_24"}]
+
+    first = features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=narrow)
+    second = features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=wide)
+    assert first["generation_id"] != second["generation_id"]
+
+    generations = config.paths().features_generations
+    pinned = generations / first["generation_id"]
+    assert pinned.is_dir()
+
+    # The published pointer now serves the wider table.
+    published = store.read_features("EUR_USD", 5, split=store.Split.RESEARCH)
+    assert "sma_24" in published.columns
+
+    # A pinned read keeps serving the generation the run started with.
+    pinned_read = store.read_features(
+        "EUR_USD", 5, split=store.Split.RESEARCH, generation_dir=pinned
+    )
+    assert "sma_24" not in pinned_read.columns
+    assert "ema_12" in pinned_read.columns

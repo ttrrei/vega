@@ -240,3 +240,23 @@ def test_runner_refuses_a_registry_that_differs_from_the_published_generation(
         runner.run(
             R0_STRATEGY_YAML, split=store.Split.RESEARCH, instruments=["EUR_USD"], registry=reg
         )
+
+
+def test_run_meta_exposes_the_d4_partial_bar_audit(tmp_path: Path) -> None:
+    """The D4 residual-bar diagnostic must reach the run meta (A10)."""
+    zpath = tmp_path / "r0_eur.zip"
+    _build_r0_m1_zip(zpath)
+    data.ingest(zpath, instruments=["EUR_USD"])
+    reg = [f for f in features.list_features() if f.name in {"ema_12", "sma_24"}]
+    features.build_all(tfs=(5, 60), instruments=["EUR_USD"], registry=reg)
+
+    yaml_60 = R0_STRATEGY_YAML.replace("timeframe_minutes: 5", "timeframe_minutes: 60")
+    res = runner.run(yaml_60, split=store.Split.RESEARCH, instruments=["EUR_USD"], registry=reg)
+
+    d4 = res.meta["d4_n_bars_buckets"]
+    assert d4["total_trades"] == (
+        res.report["direction"]["long_entries"] + res.report["direction"]["short_entries"]
+    )
+    assert d4["partial_share"] is None or 0.0 <= d4["partial_share"] <= 1.0
+    for bucket in ("full", "partial"):
+        assert set(d4[bucket]) == {"n_trades", "share", "geomean", "win_rate", "hard_stop_rate"}

@@ -109,6 +109,17 @@ def _research_window() -> evaluate.Window:
     )
 
 
+def _d4_bucket_summary(bucket: dict[str, Any]) -> dict[str, Any]:
+    """The D4 bucket fields an AI needs to judge partial-bar contamination."""
+    return {
+        "n_trades": bucket["n_trades"],
+        "share": bucket["share"],
+        "geomean": bucket["geomean"],
+        "win_rate": bucket["win_rate"],
+        "hard_stop_rate": bucket["hard_stop_rate"],
+    }
+
+
 def _aggregate_leaf_diagnostics(
     diagnostics: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -183,12 +194,20 @@ def run(
         )
 
     window = _research_window()
+    # Pin the published generation for the whole run: a rebuild that happens
+    # meanwhile must not make some instruments read from a different feature set.
+    generation_dir = store.features_generation_dir()
+    if generation_dir is None or not generation_dir.is_dir():
+        raise FeaturesBuilding("No published feature generation")
+
     target_universe = list(instruments) if instruments is not None else store.list_instruments(split=sp)
     main_cols, aux_1h_cols, uses_1h = _collect_strategy_features(strategy)
     used_names = set(main_cols) | set(aux_1h_cols)
 
     results: dict[str, evaluate.InstrumentResult] = {}
     leaf_diagnostics: list[dict[str, Any]] = []
+    # The 1h frames carry the `n_bars` column used by the D4 partial-bar audit.
+    bars_1h_for_audit: dict[str, Any] = {}
     for inst in target_universe:
         try:
             feats_main = store.read_features(
@@ -197,9 +216,13 @@ def run(
                 split=sp,
                 columns=main_cols,
                 _token=_token,
+                generation_dir=generation_dir,
             )
             feats_1h = (
-                store.read_features(inst, 60, split=sp, columns=aux_1h_cols, _token=_token)
+                store.read_features(
+                    inst, 60, split=sp, columns=aux_1h_cols, _token=_token,
+                    generation_dir=generation_dir,
+                )
                 if uses_1h
                 else None
             )
@@ -210,6 +233,11 @@ def run(
                 strategy, feats_main, feats_1h, diagnostics=inst_diagnostics, row_filter=mask_arr
             )
             leaf_diagnostics.extend(inst_diagnostics)
+
+            if strategy.timeframe_minutes == 60:
+                bars_1h_for_audit[inst] = feats_main
+            elif uses_1h and feats_1h is not None:
+                bars_1h_for_audit[inst] = feats_1h
 
             bars_win = feats_main.loc[mask].reset_index(drop=True)
             sigs_win = engine.Signals(
@@ -276,6 +304,17 @@ def run(
             "costs": "zero",
         },
     }
+
+    if bars_1h_for_audit:
+        d4 = evaluate.inspect_1h_n_bars_buckets(
+            results, bars_1h_for_audit, timeframe_minutes=strategy.timeframe_minutes
+        )
+        meta["d4_n_bars_buckets"] = {
+            "total_trades": d4["total_trades"],
+            "partial_share": d4["partial_share"],
+            "full": _d4_bucket_summary(d4["summary"]["full"]),
+            "partial": _d4_bucket_summary(d4["summary"]["partial"]),
+        }
 
     leaves = _aggregate_leaf_diagnostics(leaf_diagnostics)
     meta["signal_diagnostics"] = {
