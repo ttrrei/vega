@@ -212,12 +212,16 @@ CONSTANT_SCAN_WHITELIST: dict[str, str] = {}
 #: Minimum number of valid rows before a comparison counts as constant.
 CONSTANT_SCAN_MIN_ROWS = 100
 
+#: Rows the scan looks at; a larger sample is strided down to this size.
+CONSTANT_SCAN_MAX_ROWS = 20_000
+
 
 def scan_constant_features(
     registry: Sequence[FeatureSpec],
     bars_sample: pd.DataFrame,
     *,
     min_rows: int = CONSTANT_SCAN_MIN_ROWS,
+    max_rows: int = CONSTANT_SCAN_MAX_ROWS,
 ) -> list[dict[str, Any]]:
     """Find comparisons that cannot change truth value on the sample.
 
@@ -227,10 +231,16 @@ def scan_constant_features(
 
     Findings are ordered by severity: ``dead`` (an ordering comparison that is
     constant) first, then ``trivial`` (an equality comparison that is constant).
+
+    The sample is strided down to ``max_rows`` so that the scan stays cheap on
+    a full feature table.
     """
     findings: list[dict[str, Any]] = []
     if bars_sample is None or len(bars_sample) == 0:
         return findings
+    if len(bars_sample) > max_rows:
+        step = int(np.ceil(len(bars_sample) / max_rows))
+        bars_sample = bars_sample.iloc[::step]
 
     alias_columns = {
         alias: col for alias, col in PRICE_COLUMN_MAP.items() if col in bars_sample.columns
@@ -240,6 +250,11 @@ def scan_constant_features(
 
     for spec in registry:
         if not spec.enabled or spec.kind != "value" or spec.name not in bars_sample.columns:
+            continue
+        # Only price-unit features can be compared with a price alias at all
+        # (the schema requires matching units), so only those can hide a dead
+        # leaf; comparing an oscillator with a price is rejected up front.
+        if spec.unit != "price":
             continue
         left = bars_sample[spec.name].to_numpy(dtype=np.float64, copy=False)
         for alias, col in alias_columns.items():

@@ -145,21 +145,32 @@ def _check_constant_leaves(layout: config.VegaPaths) -> tuple[bool, str]:
     if gen_dir is None or not gen_dir.is_dir():
         return (True, "no published feature generation")
 
+    try:
+        registry = features.list_features()
+    except Exception as exc:
+        return (False, f"[{type(exc).__name__}] {exc}")
+
+    feature_names = {spec.name for spec in registry}
     sample: pd.DataFrame | None = None
     layer_dir = gen_dir / "5m"
     for parquet in sorted(layer_dir.glob("*.parquet")):
         try:
-            sample = pd.read_parquet(parquet)
+            # Read only what the scan needs: the price aliases and the
+            # feature columns, on a strided sample of the rows.
+            import pyarrow.parquet as pq
+
+            schema_names = pq.ParquetFile(parquet).schema_arrow.names
+            needed = [
+                name for name in schema_names
+                if name.startswith("mid_") or name in feature_names
+            ]
+            table = pq.read_table(parquet, columns=needed)
+            sample = table.to_pandas()
         except Exception:
             continue
         break
     if sample is None or len(sample) == 0:
         return (True, "no feature sample available")
-
-    try:
-        registry = features.list_features()
-    except Exception as exc:
-        return (False, f"[{type(exc).__name__}] {exc}")
 
     findings = compiler.scan_constant_features(registry, sample)
     dead = [f for f in findings if f["severity"] == "dead"]
