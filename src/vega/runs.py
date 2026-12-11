@@ -6,11 +6,11 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import pandas as pd
 
-from vega import config, engine
+from vega import config, engine, evaluate
 from vega.errors import UnknownRun, WrongSplit
 from vega.runner import RunResult
 
@@ -134,6 +134,91 @@ def list_runs(
             continue
         out.append(loaded)
     return out
+
+
+def current_reference_key() -> tuple[Any, ...]:
+    """The comparability key of the current environment (A6).
+
+    The data id of the published data, the current engine and report versions
+    and the digest of the current constants.  This is the I/O-side counterpart
+    of ``evaluate.comparability_key``: only this layer may read the published
+    ingest summary, so it is also the layer that installs the provider.
+    """
+    from vega import store
+
+    return (
+        store.current_data_id(),
+        engine.ENGINE_VERSION,
+        evaluate.REPORT_VERSION,
+        evaluate.constants_digest(evaluate.current_constants()),
+    )
+
+
+# The pure core cannot read the published data itself, so the I/O layer
+# installs the provider of the current-environment reference key.
+evaluate.set_reference_key_provider(current_reference_key)
+
+
+def ranking_inputs(
+    direction: str,
+    track: str,
+    *,
+    include_retired: bool = False,
+    include_frozen: bool = False,
+) -> list[dict[str, Any]]:
+    """Map persisted runs to the input shape of `evaluate.rank_runs`.
+
+    Each entry carries `ref` (direction, track, run_id), the report's `pool` and
+    `risk`, the run `meta` (which the comparability key is computed from) and the
+    `frozen`/`retired` flags.  The reference key itself comes from
+    `evaluate.current_comparability_key()`.
+    """
+    out: list[dict[str, Any]] = []
+    for run in list_runs(
+        direction,
+        track,
+        include_retired=include_retired,
+        include_frozen=include_frozen,
+    ):
+        report = run.get("report") or {}
+        out.append(
+            {
+                "ref": (direction, track, run["run_id"]),
+                "meta": run.get("meta") or {},
+                "pool": report.get("pool") or {},
+                "risk": report.get("risk") or {},
+                "frozen": bool(run.get("frozen")),
+                "retired": bool(run.get("retired")),
+            }
+        )
+    return out
+
+
+def rank_track(
+    direction: str,
+    track: str,
+    *,
+    key: Sequence[Any] | None = None,
+    include_retired: bool = False,
+    include_frozen: bool = False,
+) -> dict[str, list[dict[str, Any]]]:
+    """Rank the runs of a track against the current environment (A6).
+
+    Runs whose comparability key differs from the reference key are excluded
+    with the reason ``incomparable``; runs with more than 20% zero-trade
+    instruments carry the display-only ``thin`` flag.
+    """
+    if key is None:
+        key = evaluate.current_comparability_key()
+    return evaluate.rank_runs(
+        ranking_inputs(
+            direction,
+            track,
+            include_retired=include_retired,
+            include_frozen=include_frozen,
+        ),
+        key=key,
+    )
 
 
 def count_runs(direction: str | None = None, track: str | None = None) -> int:

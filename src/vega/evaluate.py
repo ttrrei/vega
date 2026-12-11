@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from dataclasses import dataclass
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Callable, Literal, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -13,6 +15,13 @@ REPORT_VERSION = "2"
 G1_MIN_PROFITABLE = 15
 EXIT_REASONS = ("structure_exit", "stop_loss", "stop_gap")
 N_BARS_BUCKET_ORDER = ("1-15", "16-30", "31-45", "46-59", "60", "unknown")
+
+# Comparability key components, in key order (A6).
+COMPARABILITY_FIELDS = ("data_id", "engine_version", "report_version", "constants")
+# Length of the truncated sha256 hex digest of the constants block.
+CONSTANTS_DIGEST_CHARS = 16
+# A run whose zero-trade share exceeds this fraction is flagged `thin` (display only).
+THIN_ZERO_TRADE_SHARE = 0.20
 
 
 @dataclass(frozen=True)
@@ -450,8 +459,158 @@ def evaluate(
     }
 
 
-def rank_runs(runs: Sequence[Mapping[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    """Order eligible complete runs by rank_key descending, tie-broken by RunRef ascending."""
+def _canonical_scalar(value: Any) -> str:
+    """Canonical text for one constants value (floats normalised, strings quoted)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(float(value))
+    if value is None:
+        return "null"
+    if isinstance(value, str):
+        return json.dumps(value)
+    try:
+        return json.dumps(value, sort_keys=True, default=repr)
+    except (TypeError, ValueError):
+        return repr(value)
+
+
+def constants_digest(constants: Mapping[str, Any] | None) -> str | None:
+    """Stable digest of a run's `constants` block (sorted keys, canonical floats).
+
+    Returns None when the block is absent or not a mapping, so that a run written
+    before the constants existed cannot be mistaken for a matching one.
+    """
+    if not isinstance(constants, Mapping):
+        return None
+    lines = [f"{key}={_canonical_scalar(constants[key])}" for key in sorted(constants, key=str)]
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()[:CONSTANTS_DIGEST_CHARS]
+
+
+def comparability_key(
+    meta: Mapping[str, Any] | None,
+) -> tuple[str | None, str | None, str | None, str | None]:
+    """Comparability key of a run: (data_id, engine_version, report_version, constants_digest).
+
+    Pure function of the run metadata.  Missing fields degrade to None instead of
+    raising, so an old run simply fails to match a reference key.
+    """
+    if not isinstance(meta, Mapping):
+        meta = {}
+    vega = meta.get("vega")
+    if not isinstance(vega, Mapping):
+        vega = {}
+
+    def _text(value: Any) -> str | None:
+        return None if value is None else str(value)
+
+    return (
+        _text(meta.get("data_id")),
+        _text(vega.get("engine_version")),
+        _text(vega.get("report_version")),
+        constants_digest(meta.get("constants")),
+    )
+
+
+def current_constants() -> dict[str, Any]:
+    """The constants the current engine trades with (mirrors `runner.run`'s meta block)."""
+    from vega import engine  # lazy import: keeps this module free of import cycles
+
+    return {"stop_loss_pct": engine.Rules().stop_loss_pct, "costs": "zero"}
+
+
+#: Provider of the reference key ("the current environment").  ``evaluate`` is a
+#: pure core module: it must not read the published data itself, so the I/O
+#: layer installs the provider (see ``runs.current_reference_key``).
+_REFERENCE_KEY_PROVIDER: Callable[[], tuple[Any, ...]] | None = None
+
+
+def set_reference_key_provider(provider: Callable[[], tuple[Any, ...]] | None) -> None:
+    """Install the provider of the current-environment reference key (A6)."""
+    global _REFERENCE_KEY_PROVIDER
+    _REFERENCE_KEY_PROVIDER = provider
+
+
+def current_comparability_key() -> tuple[Any, ...] | None:
+    """The reference key of the current environment (None when unknown).
+
+    The key is ``(data_id, engine_version, report_version, constants_digest)``.
+    The data id comes from the published ingest summary, which only the I/O
+    layer may read, so the provider is installed by that layer; without a
+    provider no comparability filtering happens.
+    """
+    provider = _REFERENCE_KEY_PROVIDER
+    if provider is None:
+        return None
+    try:
+        return tuple(provider())
+    except Exception:  # pragma: no cover - the environment cannot be read
+        return None
+
+
+def thin_flag(pool: Mapping[str, Any] | None) -> bool:
+    """True when more than 20% of the universe traded nothing (A6, display only).
+
+    Reusable by the leaderboard/export layers: the flag never reorders and never
+    excludes a run.
+    """
+    if not isinstance(pool, Mapping):
+        return False
+    n_zero = pool.get("n_zero_trade")
+    n_universe = pool.get("n_universe")
+    if not isinstance(n_zero, (int, float)) or not isinstance(n_universe, (int, float)):
+        return False
+    if n_universe <= 0:
+        return False
+    return (float(n_zero) / float(n_universe)) > THIN_ZERO_TRADE_SHARE
+
+
+def _normalise_key(key: Sequence[Any]) -> tuple[Any, ...]:
+    parts = tuple(key)
+    if len(parts) < len(COMPARABILITY_FIELDS):
+        parts = parts + (None,) * (len(COMPARABILITY_FIELDS) - len(parts))
+    return parts
+
+
+def _differing_fields(
+    run_key: Sequence[Any], ref_key: Sequence[Any]
+) -> list[str]:
+    return [
+        name
+        for name, got, ref in zip(COMPARABILITY_FIELDS, run_key, ref_key)
+        if got != ref
+    ]
+
+
+def rank_runs(
+    runs: Sequence[Mapping[str, Any]],
+    *,
+    key: Sequence[Any] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Order eligible complete runs by rank_key descending, tie-broken by RunRef ascending.
+
+    Comparability (A6): a run is comparable when its key
+    ``(data_id, engine_version, report_version, constants_digest)`` equals the
+    reference key.  The reference key is the current environment
+    (`current_comparability_key()`: current manifest `data_id`, current
+    `ENGINE_VERSION`, current `REPORT_VERSION`, current constants digest) unless the
+    caller passes ``key=``.  A run whose key differs is excluded with the reason
+    ``incomparable``; the entry then carries ``differs`` naming the fields that
+    differ.  A run carrying no ``meta`` mapping at all holds no comparability
+    information and is left on the board (unless an explicit ``key=`` demands an
+    exact match).
+
+    The zero-trade ``thin`` flag (``pool.n_zero_trade / pool.n_universe > 0.20``) is
+    display only: it is added to the entry when true and never changes the order
+    or the exclusion set.  Excluded entries keep their ``{"ref", "reasons"}`` shape.
+    """
+    if key is None:
+        ref_key: tuple[Any, ...] | None = current_comparability_key()
+        strict = False
+    else:
+        ref_key = _normalise_key(key)
+        strict = True
+
     eligible: list[dict[str, Any]] = []
     excluded: list[dict[str, Any]] = []
 
@@ -465,10 +624,25 @@ def rank_runs(runs: Sequence[Mapping[str, Any]]) -> dict[str, list[dict[str, Any
         if run.get("retired", False):
             reasons.append("retired")
 
+        differs: list[str] = []
+        if ref_key is not None and (strict or isinstance(run.get("meta"), Mapping)):
+            differs = _differing_fields(comparability_key(run.get("meta")), ref_key)
+            if differs:
+                reasons.append("incomparable")
+
+        thin = thin_flag(pool)
         if reasons:
-            excluded.append({"ref": run["ref"], "reasons": reasons})
+            entry: dict[str, Any] = {"ref": run["ref"], "reasons": reasons}
+            if differs:
+                entry["differs"] = differs
+            if thin:
+                entry["thin"] = True
+            excluded.append(entry)
         else:
-            eligible.append(dict(run))
+            entry = dict(run)
+            if thin:
+                entry["thin"] = True
+            eligible.append(entry)
 
     def _sort_key(item: Mapping[str, Any]) -> tuple[float, float, int, int, tuple[str, str, str]]:
         pool = item["pool"]
