@@ -318,16 +318,30 @@ def test_engine_input_validation_and_determinism() -> None:
 
 
 def test_engine_rejects_non_boolean_signal_arrays() -> None:
-    """Non-boolean signals must fail fast: ``bool(NaN)`` is True (S3)."""
+    """Non-boolean signals must fail fast: ``bool(NaN)`` is True (S3, R2.3)."""
     bars = _make_bars([
         {"bid_o": 99.8, "bid_l": 99.5, "ask_o": 100.0, "ask_h": 100.2},
         {"bid_o": 99.8, "bid_l": 99.5, "ask_o": 100.0, "ask_h": 100.2},
     ])
-    sigs = Signals(
-        entry_long=np.array([1.0, np.nan]),
-        entry_short=np.zeros(2, dtype=bool),
-        exit_long=np.zeros(2, dtype=bool),
-        exit_short=np.zeros(2, dtype=bool),
-    )
+    # R2.3: the rejection now happens when the Signals object is built.
     with pytest.raises(BadSignal):
-        simulate(bars, sigs, "EUR_USD", Rules())
+        Signals(
+            entry_long=np.array([1.0, np.nan]),
+            entry_short=np.zeros(2, dtype=bool),
+            exit_long=np.zeros(2, dtype=bool),
+            exit_short=np.zeros(2, dtype=bool),
+        )
+
+    # ``simulate`` keeps its own dtype check as a second line of defence, so a
+    # Signals built without running ``__post_init__`` is still rejected.
+    bypassed = object.__new__(Signals)
+    for name, value in (
+        ("entry_long", np.array([1.0, np.nan])),
+        ("entry_short", np.zeros(2, dtype=bool)),
+        ("exit_long", np.zeros(2, dtype=bool)),
+        ("exit_short", np.zeros(2, dtype=bool)),
+        ("timeframe_minutes", 5),
+    ):
+        object.__setattr__(bypassed, name, value)
+    with pytest.raises(BadSignal):
+        simulate(bars, bypassed, "EUR_USD", Rules())

@@ -42,6 +42,17 @@ class Rules:
     stop_loss_pct: float = 0.02
 
 
+def _check_bool_dtype(name: str, arr: np.ndarray) -> None:
+    """Raise ``BadSignal`` unless ``arr`` holds booleans (O(1) dtype probe)."""
+    values = np.asarray(arr)
+    if values.dtype != np.bool_:
+        # A non-boolean array would be silently coerced (``bool(NaN)`` is
+        # True), turning an unknown signal into a real entry.
+        raise BadSignal(
+            f"Signal {name} must be a boolean array, got dtype {values.dtype}"
+        )
+
+
 @dataclass(frozen=True)
 class Signals:
     """Compiled boolean entry/exit arrays aligned to bars."""
@@ -51,6 +62,21 @@ class Signals:
     exit_long: np.ndarray
     exit_short: np.ndarray
     timeframe_minutes: int = 5
+
+    def __post_init__(self) -> None:
+        """Reject non-boolean signal arrays at construction time (R2.3).
+
+        A non-boolean array would be silently coerced (``bool(NaN)`` is
+        True), turning an unknown signal into a real entry.  ``simulate``
+        re-checks the dtypes as a second line of defence.
+        """
+        for name, arr in (
+            ("entry_long", self.entry_long),
+            ("entry_short", self.entry_short),
+            ("exit_long", self.exit_long),
+            ("exit_short", self.exit_short),
+        ):
+            _check_bool_dtype(name, arr)
 
 
 def _empty_trades() -> pd.DataFrame:
@@ -87,13 +113,9 @@ def _validate_inputs(
     ):
         if len(arr) != n:
             raise LengthMismatch(f"Signal {name} length {len(arr)} != bars length {n}")
-        values = np.asarray(arr)
-        if values.dtype != np.bool_:
-            # A non-boolean array would be silently coerced (``bool(NaN)`` is
-            # True), turning an unknown signal into a real entry.
-            raise BadSignal(
-                f"Signal {name} must be a boolean array, got dtype {values.dtype}"
-            )
+        # Second line of defence: ``Signals.__post_init__`` already rejected
+        # non-boolean arrays, but a Signals built without it must fail here.
+        _check_bool_dtype(name, arr)
 
     times = pd.to_datetime(bars["time"], utc=True)
     if times.isna().any():
