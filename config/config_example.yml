@@ -7,3 +7,6 @@ paths:
 duckdb:
   threads: 12
   memory_limit: "24GB"
+
+features:
+  keep_generations: 2
