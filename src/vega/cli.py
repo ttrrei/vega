@@ -152,6 +152,7 @@ def _check_constant_leaves(layout: config.VegaPaths) -> tuple[bool, str]:
 
     feature_names = {spec.name for spec in registry}
     sample: pd.DataFrame | None = None
+    unreadable: list[str] = []
     layer_dir = gen_dir / "5m"
     for parquet in sorted(layer_dir.glob("*.parquet")):
         try:
@@ -159,18 +160,37 @@ def _check_constant_leaves(layout: config.VegaPaths) -> tuple[bool, str]:
             # feature columns, on a strided sample of the rows.
             import pyarrow.parquet as pq
 
-            schema_names = pq.ParquetFile(parquet).schema_arrow.names
+            parquet_file = pq.ParquetFile(parquet)
+            schema_names = parquet_file.schema_arrow.names
             needed = [
                 name for name in schema_names
                 if name.startswith("mid_") or name in feature_names
             ]
-            table = pq.read_table(parquet, columns=needed)
-            sample = table.to_pandas()
-        except Exception:
+            if sample is None:
+                table = pq.read_table(parquet, columns=needed)
+                sample = table.to_pandas()
+            elif parquet_file.num_row_groups > 0:
+                # Cheap readability probe: the scan needs one sample, but every
+                # file must still be proven readable.
+                parquet_file.read_row_group(0, columns=needed)
+        except Exception as exc:
+            # A file that cannot be read is a gap in the check, not a silent
+            # skip: the report must say how many files were not examined.
+            unreadable.append(f"{parquet.name}: {type(exc).__name__}: {exc}")
             continue
-        break
+
+    for entry in unreadable:
+        print(f"[WARN] constant_leaves: could not read {entry}")
+
+    unreadable_note = (
+        f"{len(unreadable)} file(s) could not be checked" if unreadable else ""
+    )
+
     if sample is None or len(sample) == 0:
-        return (True, "no feature sample available")
+        detail = "no feature sample available"
+        if unreadable_note:
+            detail = f"{detail}; {unreadable_note}"
+        return (True, detail)
 
     findings = compiler.scan_constant_features(registry, sample)
     dead = [f for f in findings if f["severity"] == "dead"]
@@ -180,11 +200,13 @@ def _check_constant_leaves(layout: config.VegaPaths) -> tuple[bool, str]:
     # installation.  Dead leaves inside a strategy are caught by the run's
     # per-leaf trigger statistics instead.
     detail = (
-        f"{len(dead)} dead comparison(s) in the built-in library: "
+        f"{len(dead)} dead comparison group(s) in the built-in library: "
         f"{len(always_false)} always-false, {len(always_true)} always-true"
         + ((" (e.g. " + ", ".join(f"{f['left']} {f['op']} {f['right']}" for f in dead[:3]) + ")")
         if dead else "")
     )
+    if unreadable_note:
+        detail = f"{detail}; {unreadable_note}" if detail else unreadable_note
     return (True, detail)
 
 
