@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from typing import Any, Sequence
 
 import numpy as np
@@ -207,13 +209,60 @@ def _eval_node(
 
 
 #: Comparisons that are constant by construction; each entry needs a reason.
-CONSTANT_SCAN_WHITELIST: dict[str, str] = {}
+#: Shape: ``{"<left>|<op>|<right>": {"reason": "<why it is constant>"}}``.
+CONSTANT_SCAN_WHITELIST: dict[str, dict[str, str]] = {}
+
+
+def validate_constant_scan_whitelist(
+    whitelist: Mapping[str, Any] | None = None,
+) -> None:
+    """Reject whitelist entries that do not explain themselves.
+
+    Every entry must be a mapping with a non-empty ``"reason"`` string; a
+    silent whitelist entry would hide a dead leaf without telling anybody
+    why.  Raises :class:`ValueError` on the first offending entry.
+    """
+    entries = CONSTANT_SCAN_WHITELIST if whitelist is None else whitelist
+    for key, entry in entries.items():
+        reason = entry.get("reason") if isinstance(entry, Mapping) else None
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError(
+                f"constant-scan whitelist entry '{key}' needs a non-empty 'reason'"
+            )
+
+
+# The shipped whitelist must satisfy the rule at import time.
+validate_constant_scan_whitelist()
 
 #: Minimum number of valid rows before a comparison counts as constant.
 CONSTANT_SCAN_MIN_ROWS = 100
 
 #: Rows the scan looks at; a larger sample is strided down to this size.
 CONSTANT_SCAN_MAX_ROWS = 20_000
+
+#: Trailing parameter groups (``_12``, ``_12_26``) of a feature name.
+_FAMILY_SUFFIX_RE = re.compile(r"(?:_\d+)+$")
+
+
+def feature_family(name: str) -> str:
+    """Return the feature family of a feature name.
+
+    Rule: strip every trailing ``_<digits>`` group, so the period variants of
+    one feature collapse into a single family:
+
+    * ``ema_24`` / ``ema_288`` -> ``ema``
+    * ``bb_upper_20`` -> ``bb_upper``
+    * ``donchian_high_48`` -> ``donchian_high``
+    * ``donchian_high_prev_48`` -> ``donchian_high_prev`` (the ``prev`` marker
+      is not numeric, so the previous-bar channel stays a family of its own
+      and is never mixed with the current-bar channel)
+    * ``sep_ema_12_60`` -> ``sep_ema``
+
+    A name without a trailing numeric group is its own family (``close`` ->
+    ``close``).  The rule is purely textual and deterministic; it never looks
+    at the registry.
+    """
+    return _FAMILY_SUFFIX_RE.sub("", name) or name
 
 
 def scan_constant_features(
@@ -229,15 +278,36 @@ def scan_constant_features(
     no trades instead of failing.  The classic case is ``close > donchian_high_N``
     whose channel already contains the current bar, so it is never true.
 
+    Findings are aggregated by *feature family* x operator x price alias (see
+    :func:`feature_family`), so a 600-bar sample reports a handful of groups
+    instead of one finding per (period, column) pair.  The two operand
+    orders of a pair are kept apart (``feature_side``) because they are
+    complementary -- ``F gt A`` is always-false exactly when ``A gt F`` is
+    always-true -- so each group carries one unambiguous truth value.
+
+    Every group carries:
+
+    * ``family`` -- the feature family (e.g. ``donchian_high``),
+    * ``op`` / ``alias`` -- the operator and the price alias,
+    * ``feature_side`` -- ``left`` or ``right``, the side the feature is on,
+    * ``always`` / ``constant`` -- ``"true"``/``"false"`` for the whole group,
+    * ``severity`` -- ``dead`` (ordering operator) or ``trivial`` (equality),
+    * ``n_valid`` -- the smallest valid-row count among the members,
+    * ``n_members`` and ``members`` -- the raw per-comparison findings, each
+      with its own ``left``/``op``/``right``/``always``/``n_valid``,
+    * ``left``/``right`` -- the first member, kept for consumers that print a
+      single comparison.
+
     Findings are ordered by severity: ``dead`` (an ordering comparison that is
     constant) first, then ``trivial`` (an equality comparison that is constant).
 
     The sample is strided down to ``max_rows`` so that the scan stays cheap on
     a full feature table.
     """
-    findings: list[dict[str, Any]] = []
+    validate_constant_scan_whitelist()
+    groups: dict[tuple[str, str, str, str, str], list[dict[str, Any]]] = {}
     if bars_sample is None or len(bars_sample) == 0:
-        return findings
+        return []
     if len(bars_sample) > max_rows:
         step = int(np.ceil(len(bars_sample) / max_rows))
         bars_sample = bars_sample.iloc[::step]
@@ -246,7 +316,7 @@ def scan_constant_features(
         alias: col for alias, col in PRICE_COLUMN_MAP.items() if col in bars_sample.columns
     }
     if not alias_columns:
-        return findings
+        return []
 
     for spec in registry:
         if not spec.enabled or spec.kind != "value" or spec.name not in bars_sample.columns:
@@ -256,6 +326,7 @@ def scan_constant_features(
         # leaf; comparing an oscillator with a price is rejected up front.
         if spec.unit != "price":
             continue
+        family = feature_family(spec.name)
         left = bars_sample[spec.name].to_numpy(dtype=np.float64, copy=False)
         for alias, col in alias_columns.items():
             right = bars_sample[col].to_numpy(dtype=np.float64, copy=False)
@@ -271,6 +342,7 @@ def scan_constant_features(
             ):
                 if left_name == right_name:
                     continue
+                feature_side = "left" if left_name == spec.name else "right"
                 for op in ("gt", "gte", "lt", "lte", "eq", "ne"):
                     outcome = _compare_arrays(l_side, r_side, op)
                     if outcome.all():
@@ -282,17 +354,45 @@ def scan_constant_features(
                     key = f"{left_name}|{op}|{right_name}"
                     if key in CONSTANT_SCAN_WHITELIST:
                         continue
-                    findings.append({
+                    always = "true" if constant else "false"
+                    groups.setdefault((family, op, alias, feature_side, always), []).append({
                         "left": left_name,
                         "op": op,
                         "right": right_name,
                         "constant": constant,
-                        "always": "true" if constant else "false",
+                        "always": always,
                         "severity": severity,
                         "n_valid": n_valid,
                     })
 
-    findings.sort(key=lambda f: (f["severity"] != "dead", f["left"], f["op"], f["right"]))
+    findings: list[dict[str, Any]] = []
+    for (family, op, alias, feature_side, always), members in groups.items():
+        members.sort(key=lambda m: (m["left"], m["right"]))
+        findings.append({
+            "family": family,
+            "op": op,
+            "alias": alias,
+            "feature_side": feature_side,
+            "constant": always == "true",
+            "always": always,
+            "severity": members[0]["severity"],
+            "n_valid": min(m["n_valid"] for m in members),
+            "n_members": len(members),
+            "members": members,
+            "left": members[0]["left"],
+            "right": members[0]["right"],
+        })
+
+    findings.sort(
+        key=lambda f: (
+            f["severity"] != "dead",
+            f["family"],
+            f["op"],
+            f["alias"],
+            f["feature_side"],
+            f["always"],
+        )
+    )
     return findings
 
 

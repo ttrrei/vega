@@ -869,10 +869,13 @@ def test_constant_scanner_flags_dead_breakout_comparisons() -> None:
     table = features.compute_table(bars, reg, tf=5)
 
     findings = compiler.scan_constant_features(reg, table)
+    # The scan aggregates by (family, operator, alias); the raw per-comparison
+    # findings live in ``members`` (R2.1).
     dead = {
-        (f["left"], f["op"], f["right"])
+        (m["left"], m["op"], m["right"])
         for f in findings
         if f["severity"] == "dead"
+        for m in f["members"]
     }
     assert ("close", "gt", "donchian_high_48") in dead
     assert ("donchian_high_48", "gt", "close") in dead
