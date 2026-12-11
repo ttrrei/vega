@@ -58,6 +58,11 @@ def _load_yaml_specs(folder: Path) -> list[FeatureSpec]:
                     description=str(item.get("description", "")),
                     module=item.get("module"),
                     params=item.get("params"),
+                    converge_bars=(
+                        int(item["converge_bars"])
+                        if item.get("converge_bars") is not None
+                        else None
+                    ),
                 )
             )
     return specs
@@ -84,13 +89,27 @@ def feature_signature(spec: FeatureSpec) -> str:
     additionally hash their own implementation source, so that changing the
     formula changes ``feature_set_id`` instead of silently shipping different
     numbers under the same identifier (D-H2).
+
+    Every built-in feature also hashes the private helpers it depends on and
+    the versions of the libraries that compute it, so that neither a change
+    in the shared helper semantics nor a different TA-Lib/numpy build can
+    ship different numbers under an unchanged identifier (A5.2).  Only the
+    helpers a feature actually uses are hashed: an unrelated edit elsewhere in
+    this file must not change any signature.
     """
     if spec.source == "talib":
         payload = json.dumps(spec.params or {}, sort_keys=True)
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-        impl_digest = _impl_digest(str((spec.params or {}).get("func", "")).upper())
+        func_name = str((spec.params or {}).get("func", "")).upper()
+        parts = [digest]
+        impl_digest = _impl_digest(func_name)
         if impl_digest:
-            digest = hashlib.sha256(f"{digest}:{impl_digest}".encode("utf-8")).hexdigest()
+            parts.append(impl_digest)
+        helper_digest = _helper_digest(func_name)
+        if helper_digest:
+            parts.append(helper_digest)
+        parts.append(_dependency_versions_digest())
+        digest = hashlib.sha256(":".join(parts).encode("utf-8")).hexdigest()
     elif spec.source == "python" and spec.module:
         mod_name = spec.module.split(":", 1)[0].split(".")[-1]
         py_path = config.paths().custom_alpha_dir / f"{mod_name}.py"
@@ -99,6 +118,32 @@ def feature_signature(spec: FeatureSpec) -> str:
     else:
         digest = hashlib.sha256(spec.name.encode("utf-8")).hexdigest()
     return f"{spec.name}|{spec.timeframe}|{spec.kind}|{spec.unit}|{spec.warmup_bars}|{digest}"
+
+
+def feature_summary(registry: Sequence[FeatureSpec]) -> list[dict[str, Any]]:
+    """Per-feature metadata for the CLI and for the future ``export`` payload.
+
+    ``converge_bars`` is the measured number of bars a recursive feature needs
+    before its value has converged (R4).  It is metadata: it never enters
+    ``feature_signature`` and therefore never changes ``feature_set_id``.
+    """
+    rows: list[dict[str, Any]] = []
+    for spec in registry:
+        rows.append(
+            {
+                "name": spec.name,
+                "source": spec.source,
+                "timeframe": str(spec.timeframe),
+                "kind": spec.kind,
+                "unit": spec.unit,
+                "warmup_bars": spec.warmup_bars,
+                "converge_bars": getattr(spec, "converge_bars", None),
+                "enabled": spec.enabled,
+                "description": spec.description,
+            }
+        )
+    rows.sort(key=lambda row: str(row["name"]))
+    return rows
 
 
 def compute_feature_set_id(registry: Sequence[FeatureSpec]) -> str:
@@ -290,6 +335,75 @@ _SPECIAL_IMPLS: dict[str, Any] = {
 _SPECIAL_FUNCS = frozenset(_SPECIAL_IMPLS)
 
 _IMPL_DIGEST_CACHE: dict[str, str] = {}
+
+#: Explicit version of the shared feature calculation logic.  Bump it by hand
+#: whenever a public calculation rule changes (for example the semantics of
+#: ``_safe_ratio``); it is mixed into every built-in feature signature.
+FEATURE_CALC_VERSION = "1"
+
+#: Private helpers each Vega-side implementation depends on.  Only these are
+#: hashed into the signature, so an unrelated edit elsewhere in this file
+#: cannot invalidate the whole feature set (A5.2).
+_SPECIAL_HELPERS: dict[str, tuple[str, ...]] = {
+    "DONCHIAN": ("_safe_ratio",),
+    "DONCHIAN_PREV": (),
+    "VOL_RATIO": ("_safe_ratio",),
+    "DIST_EMA": ("_safe_ratio",),
+    "SEP_EMA": ("_safe_ratio",),
+    "VOL_REGIME": ("_safe_ratio",),
+    "ROC_ATR": ("_safe_ratio",),
+}
+
+
+def _helper_names_for(func_name: str) -> tuple[str, ...]:
+    """Private helpers the computation of ``func_name`` depends on."""
+    if func_name in _SPECIAL_IMPLS:
+        return _SPECIAL_HELPERS.get(func_name, ())
+    if func_name in _FLAT_WINDOW_FUNCS:
+        # The flat-window rule is Vega-side logic on top of TA-Lib.
+        return ("_flat_window_mask",)
+    return ()
+
+
+def _helper_digest(func_name: str) -> str:
+    """Digest of the private helpers a feature depends on ("" when there are none).
+
+    Deliberately not cached: the digest must follow the helper that is
+    actually in effect, even when it is swapped at runtime.
+    """
+    names = _helper_names_for(func_name)
+    if not names:
+        return ""
+    chunks: list[str] = []
+    for name in names:
+        helper = globals().get(name)
+        if helper is None:
+            continue
+        try:
+            source = inspect.getsource(helper)
+        except (OSError, TypeError):
+            source = getattr(helper, "__qualname__", name)
+        chunks.append(f"{name}:{source}")
+    if not chunks:
+        return ""
+    return hashlib.sha256("\n".join(chunks).encode("utf-8")).hexdigest()
+
+
+def _dependency_versions_digest() -> str:
+    """Digest of the calculation version and the dependency versions.
+
+    A different TA-Lib or numpy build can produce different numbers for the
+    same inputs, so the dependency versions belong to the identity of the
+    feature set (A5.2).
+    """
+    payload = "|".join(
+        [
+            FEATURE_CALC_VERSION,
+            str(getattr(talib, "__version__", "unknown")),
+            str(np.__version__),
+        ]
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _impl_digest(func_name: str) -> str:

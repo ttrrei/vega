@@ -458,33 +458,41 @@ def test_abstract_dispatcher_matches_direct_talib_calls() -> None:
 
 
 def test_feature_set_id_covers_vega_side_implementations() -> None:
-    """Changing a Vega-side formula must change feature_set_id (D-H2).
+    """Changing a Vega-side formula must change feature_set_id (D-H2, A5.2).
 
-    Pure TA-Lib features keep the documented params-only digest; features Vega
-    computes itself additionally hash their implementation source, so a code
-    change cannot ship different numbers under an unchanged identifier.
+    Pure TA-Lib features are identified by their parameters plus the
+    dependency versions; features Vega computes itself additionally hash
+    their implementation source and the private helpers they depend on, so a
+    code change cannot ship different numbers under an unchanged identifier.
     """
     reg = features.list_features()
     by_name = {s.name: s for s in reg}
+    versions_digest = features._dependency_versions_digest()
 
-    # Pure TA-Lib features keep the params-only digest (documented contract).
+    # Pure TA-Lib features: the params digest plus the dependency versions.
     pure = by_name["ema_12"]
     params_digest = hashlib.sha256(
         json.dumps(pure.params or {}, sort_keys=True).encode("utf-8")
     ).hexdigest()
-    assert features.feature_signature(pure).endswith(params_digest)
+    expected_pure = hashlib.sha256(
+        f"{params_digest}:{versions_digest}".encode("utf-8")
+    ).hexdigest()
+    assert features.feature_signature(pure).endswith(expected_pure)
+    assert not features.feature_signature(pure).endswith(params_digest)
 
-    # Vega-side features mix their implementation digest in.
+    # Vega-side features mix their implementation digest and the digest of the
+    # private helpers they depend on in.
     for name in ("dist_ema_12", "sep_ema_6_24", "vol_regime_6_24", "roc_atr_6"):
         spec = by_name[name]
         func_name = str((spec.params or {})["func"]).upper()
         impl_digest = features._impl_digest(func_name)
+        helper_digest = features._helper_digest(func_name)
         assert impl_digest, func_name
         params_digest = hashlib.sha256(
             json.dumps(spec.params or {}, sort_keys=True).encode("utf-8")
         ).hexdigest()
         expected = hashlib.sha256(
-            f"{params_digest}:{impl_digest}".encode("utf-8")
+            f"{params_digest}:{impl_digest}:{helper_digest}:{versions_digest}".encode("utf-8")
         ).hexdigest()
         assert features.feature_signature(spec).endswith(expected)
         assert not features.feature_signature(spec).endswith(params_digest)
