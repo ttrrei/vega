@@ -1,6 +1,7 @@
-# PROGRESS — 当前切片：R2 前审计整改（`final.md` 合并审计 A/B/S 类任务单，执行中）
+# PROGRESS — 当前切片：审计整改第二轮（R1–R5，已完成）
 
 ## 已完成项
+- **审计整改第二轮（验收未通过项 R1–R5，裁决记录见 `docs/spec_diffs/2026-12-11-audit-remediation-3.md`）**：**R1** 文档残留修正（`vol_ratio`/`ratio_pos` 退化口径改 NaN、跨尺度表述、§4.5 `admit` 门禁、§9 D18、§2.4 删 `new_features`、§7 补登记三个错误码）— `15d90e6`；**R2.1** 恒真恒假扫描按（特征族×算子×价格别名）聚合 + 白名单理由必填（600 根样本 1248 条 → 256 组；抽样 20 条**全部确为恒真恒假、0 误报**）— `209e896`；**R2.2** `vega doctor` 报出「N file(s) could not be checked」— `eae8b8b`；**R2.3** `engine.Signals` 构造期拒非 bool（525k 根 0.75–0.80 s 无回退、成交逐位一致）— `412a469`；**R2.4** `config/config_example.yml` 显式写出 `features.keep_generations: 2` — `e3fe6ff`；**R2.5** `scripts/bench_parquet_encoding.py`（体积/耗时/逐位一致性对照）— `616ef5a`；**R3/A6** 排名可比键 + `incomparable` + `thin`（只展示不改排序；同键排序与基线逐位一致）— `4f7e42e`；**R4/A9-lite** `converge_bars` 元数据（133 个内置特征实测）+ `vega features list` + 提示词第 15 条警示 — `86d7959`；**R5/A5.1** `data_id` 纳入 1h（`DATA_ID_VERSION`→2）+ `vega data rehash --yes` + `DataIdOutdated` — `d08aab4`；**R5/A5.2** 签名纳入 `FEATURE_CALC_VERSION` + `talib`/`numpy` 版本 + helper 摘要（**不哈希整个 features.py**）— `8fd0c72`；**裁决录入** — `1ed80b1`。
 - **审计整改批次一（`final.md` A/B/S 类，已落地并提交）**：**S1** 撮合循环去 Timestamp 装箱（525k 根 4.52s→0.80s，成交逐笔不变）；**S2** TA-Lib 输出列改精确匹配（别名写错即报错）；**S3** `Signals` 拒非 bool（新增 `BadSignal`）；**S4** CLI 聚合逐标的失败告警；**S6** 特征视图 generation 路径改精确比较；**A1** 新增 `donchian_high/low_prev_*` × 6 周期（**含当前 bar 的 `donchian_high_*` 恒假，突破须用 prev 列**）；**A2** 常量值域门禁 + `price_delta` 对 0 放行 + 逐叶触发率（`meta.signal_diagnostics`）+ `scan_constant_features` 恒真恒假扫描（`vega doctor` 的 `constant_leaves`）；**A3** 文档口径修正（WILLR 超买 −20/超卖 −80、`vol_regime` 是 ATR 短长比、`ratio_pos` 值域）；**A4** runner 比对 registry 与已发布 generation 的 `feature_set_id`；**A5.3** `build_all` 周期校验；**A7** 退化值与平坦窗口一律输出 NaN（Kleene 未知；裁决来源见 `docs/spec_diffs/2026-12-11-audit-remediation-3.md` 的裁决记录）；**A8** run 全程 pin 住 generation + 真机 `keep_generations` 改回 2；**A10** D4 残缺 bar 写入 `meta.d4_n_bars_buckets`；**A12** `prompts/patch_instructions.md` 固化 21 条缓解；**B1** `source: python` 取锁前即报错；**B3.1** 特征表改 zstd+BYTE_STREAM_SPLIT 编码；**B6** 锁 PID 失效自动接管 + 残留 generation 清理 — commits `217c527`…`c2f19f1`
 - **真机重建 `g0005`**（133 特征列 + 15 基列 = **148 列**，`feature_set_id=f999d1ef80d9`）：耗时 **85.5s**；**旧 136 列与 `g0004` 逐位一致**（A7 的 NaN 口径在真实数据上未触发任何差异）；12 个 `donchian_*_prev_*` 列取值域正常（EUR_USD 5m 0.954–1.235）、仅预热期为 NaN；**编码收益**：单代 **9.9G → 8.0G（体积下降 −19%，且多 12 列）**；**耗时待同条件对照**（此前 `g0004` 建库 57.48s、此次 `g0005` 85.5s，两次并非同条件，**耗时并未证明下降**，不得据此声称真机已提速；对照脚本 `scripts/bench_parquet_encoding.py` 留给用户在真机同条件下复测）；`keep_generations=2` 下 `g0004`/`g0005` 并存，磁盘余 **32G**
 - **S1 撮合循环去 Timestamp 装箱**（审计 S1）：`engine.simulate` 的 hot loop 改用整数时钟（`DatetimeIndex` 原生单位 `asi8`）运算，只在写入成交记录时重建 `pd.Timestamp`；525k 根 bar 的 `simulate` 由 **4.52s → 0.80s（5.7×）**，成交记录逐笔不变（`tests/test_r1_p1_golden.py` 仍逐位一致）；新增 2 项回归（`125 passed`）— commit `217c527`
@@ -26,7 +27,7 @@
 - **门禁 A（`probe/a2`）基线摸底 —— 6 条基线策略（非阻塞诊断，本周 R1 收官归档）**：基于 `g0004`（121 特征列）新设计 6 条风格互补的基线策略（60m 顺势双向 / 60m 均值回归双向 / 5m+1h 顺大势逆小势 / 5m Donchian 突破+vol_regime 过滤 / 60m 纯多对照 / 60m 纯空对照），全部经 `.venv/bin/vega run <yaml> --save probe/a2` 跑全 **21 标的 2020–2025 研究窗口**、**真实双向扣点差**（多头 ask 进 / bid 出，空头 bid 进 / ask 出），落盘 `~/.vega/runs/probe/a2/r0001…r0006`（各含 `metrics.json`/`strategy.yaml`/`trades.parquet`）。**结论：无策略达到 ≥11/21 盈利且 geomean > 0**；门禁 A 按**非阻塞诊断摸底**处理，**不阻塞进入 R2**。策略 YAML 在 `scratch/gate_a/`（`scratch/` 已 gitignore 不入库；每个 run 目录自带 `strategy.yaml` 副本可复现）— 本次提交 `docs(progress): record Gate A (probe/a2) 6-strategy baseline diagnostics`
 
 ## 验证状态
-- `.venv/bin/python -m pytest -q`：**148 passed**（0 warnings）；
+- `.venv/bin/python -m pytest -q`：**202 passed**（0 warnings；本轮新增 54 项，基线 148 → 202，无 skip/xfail）；
 - **门禁 A（`probe/a2`）6 条基线真实摸底结果**（`g0004` / `feature_set_id=cacea282efb2`，21 标的 2020–2025，真实扣点差；`✗`=未达标、`—`=不适用）：
 
   | 策略 | run_id | 盈利/21 | geomean | median | 成交 | hard_stop% | 多 | 空 | G1 | G2 | G3 | G4 | G5 |
@@ -66,11 +67,14 @@
 - Step 2 列数：prompt 的"145–160 列"与逐项清单（新增 80 + 原 25 = 105）不符，按用户确认采用清单口径 **105 个特征列**；prompt 示例里的 `natr_14` 不在指定周期 `[6,12,24,60,120]` 中，临时策略改用 `natr_12`。v0.2.28 在此基础上再加 **16 列**，当前内置特征共 **121 列**。
 - `Signals.timeframe_minutes: int = 5`：由 `compiler.compile` 从 `strategy.timeframe_minutes` 写入，供 `engine.simulate` 计算 `signal_time = bar_time + tf`（保持 `simulate(bars, signals, instrument, rules)` 4 参签名；若错需核对 `engine` 与 `compiler` 调用处）
 - `REPORT_VERSION` 在 R1-0 由 `"1"` 升为 `"2"`（因 G1 门槛从 11 调整为 15 改变了 `Report.goals[0]` 与 `goals_all_met`；已与用户确认）
+- **第二轮的口径裁决（需用户复核）**：① `data_id` 是**已发布 ingest summary 的摘要**，不是磁盘文件的实时摘要——篡改 1h 文件先由 `audit` 抓到（`manifest_mismatch:1h`），重签 summary（`vega data rehash --yes`）后 `data_id` 才随之变化；每次 `store.manifest()` 都重算全量文件摘要在真机上不可接受。② 排名可比键的**参考键由 I/O 层注入**（`runs.current_reference_key()` → `evaluate.set_reference_key_provider()`），因为 `evaluate` 是 L1 纯核心、**不得读盘**（`tests/test_imports.py` 用 AST 强制）；纯 `rank_runs` 在没有 provider 时不做可比性过滤。③ 完全没有 `meta` 的 run（旧的 `tests/test_evaluate.py` 用的形状）**不按环境键判 incomparable**，仍留在榜上；带 `meta` 但缺 `data_id`/`constants` 的 run 才判 `incomparable`。
 
 ## 下一步待做
-0. **审计整改剩余项**（见 `final.md` 任务单）：A 类（A1/A2/A3/A4/A5/A7/A8/A10/A12）、B 类（B1/B2/B3/B4/B5/B6/B7）、S 类（S2–S7）。顺序：先做无规格影响的 S2–S7/A3/A4/A5.3/B1/B6，再出规格 diff 文档请用户确认，最后落 A1/A2/A7 与 B 类。
-1. **R2 手动单 Track 闭环**（`runs`、`lessons`、`patch.export`/`apply`、`prompts/patch_instructions.md`）。门禁 A 6 条基线（`r0001`–`r0006`）作为本周 R1 收官后的**诊断基线归档**供 R2 参考；**门禁 A 未达标不阻塞 R2**。
+0. **真机待办（本轮整改者不执行，须用户手动做）**：① `vega data rehash --yes`（迁移旧 summary；之后所有现有 generation 变 stale）；② `vega features build`（**一次**重建同时覆盖 A5.1 与 A5.2 带来的 stale）；③ 在同机同负载下跑 `scripts/bench_parquet_encoding.py` 与一次完整 `vega features build` 的前后计时对照；④ 抽查重建后 generation 的旧 121 列数值与迁移前逐位一致（除 A7 有意改变的退化类列外）。
+1. **审计整改剩余项**（`final.md` 任务单里本轮**未做**的）：B2（`admit` 门禁全集）、B3.3（sidecar 两层存储）、B3.4（复议触发）、B4（特征账本/共线/多重检验）、B5（血缘）、B7（跨周期 `ref_tf` 与新特征批次）——本轮按裁决只做 A7/A5.1/A5.2/A6/A9。
+2. **R2 手动单 Track 闭环**（`runs`、`lessons`、`patch.export`/`apply`、`prompts/patch_instructions.md`）。门禁 A 6 条基线（`r0001`–`r0006`）作为**诊断基线归档**供 R2 参考；**门禁 A 未达标不阻塞 R2**。
    - **R2 首轮突破方向 1（以 `a2` 为底座）**：`a2_reversion_60m`（`r0001`）胜率 63.3%、median `+0.001883`，但被 **17.22% 的 -2% 硬止损**拖到 geomean `-0.000821`。方向 = 在 `a2` 上加**趋势/波动率体制过滤**（`vol_regime_*`、`sep_ema_*`）与**更快的结构出场**，压低 17% 的硬止损尾部，把"高胜率 + 正中位数"转成正的几何平均。
    - **R2 首轮突破方向 2（分方向研究 + 原生非对称 entry/exit）**：利用门禁 A 暴露的**原生多空非对称**（多头边际 `+0.000625` vs 空头 `-0.001463`）与 `runs/long`、`runs/short` 分方向轨道，避免弱空头盲目占仓拖累强多头（`a1` 5/21 弱于 `a5` 10/21 即为此）。
-2. R2 并发回测前把 `~/.vega/config.yml` 的 `features.keep_generations` 改回 **2**（当前为 1，旧代会被清理，并发读者有读到半删文件的窗口）。
-3. R2 策略设计须避开 §2.3 的 unit 尺度陷阱（`osc100_neg` 的 WILLR 是 −100–0、**超买线 −20 / 超卖线 −80**；`pct` 是百分点，值 1.0 表示 1%；`vol_regime_*` 是 ATR 短/长比而非成交量比），并注意 2% 引擎常量止损在 60m 主周期上偏粗（60m 基线硬止损率 ~17% vs 5m 的 1–2.5%）。
+3. R2 并发回测前把 `~/.vega/config.yml` 的 `features.keep_generations` 改回 **2**（当前为 1，旧代会被清理，并发读者有读到半删文件的窗口）。
+4. R2 策略设计须避开 §2.3 的 unit 尺度陷阱（`osc100_neg` 的 WILLR 是 −100–0、**超买线 −20 / 超卖线 −80**；`pct` 是百分点，值 1.0 表示 1%；`vol_regime_*` 是 ATR 短/长比而非成交量比），并注意 2% 引擎常量止损在 60m 主周期上偏粗（60m 基线硬止损率 ~17% vs 5m 的 1–2.5%）。
+5. R2 读 60m 长窗口递归特征时**必须遵守 `prompts/patch_instructions.md` 第 15 条**：数据起点后约 3000–5700 根 1h bar 内未收敛，2020 年上半年结果仅供参考。
