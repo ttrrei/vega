@@ -77,6 +77,10 @@ class FeatureSpec:
     description: str = ""
     module: str | None = None
     params: dict[str, Any] | None = None
+    #: Measured number of bars the feature needs before its value has converged
+    #: (R4).  Metadata only: it never enters ``feature_signature`` and never
+    #: changes ``feature_set_id``.
+    converge_bars: int | None = None
 
 
 @dataclass(frozen=True)

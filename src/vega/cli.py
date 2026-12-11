@@ -354,6 +354,30 @@ def _cmd_features_build() -> int:
     return 0
 
 
+def _cmd_features_list() -> int:
+    """List the registered features with their convergence metadata (R4)."""
+    registry = features.list_features()
+    summary = features.feature_summary(registry)
+    header = ("name", "source", "timeframe", "kind", "unit", "warmup_bars", "converge_bars")
+    widths = [
+        max(len(header[i]), max((len(str(row[header[i]])) for row in summary), default=0))
+        for i in range(len(header))
+    ]
+    print("  ".join(header[i].ljust(widths[i]) for i in range(len(header))))
+    for row in summary:
+        print(
+            "  ".join(
+                str(row[header[i]]).ljust(widths[i]) for i in range(len(header))
+            )
+        )
+    enabled = sum(1 for row in summary if row["enabled"])
+    print(
+        f"{len(summary)} feature(s), {enabled} enabled; "
+        f"feature_set_id={features.compute_feature_set_id(registry)}"
+    )
+    return 0
+
+
 def _cmd_run(strategy_path: str, save_target: str | None) -> int:
     save_pair: tuple[str, str] | None = None
     if save_target is not None:
@@ -441,6 +465,7 @@ def _build_parser() -> argparse.ArgumentParser:
     feat_parser = sub.add_parser("features", help="Feature build commands")
     feat_sub = feat_parser.add_subparsers(dest="features_command", required=True)
     feat_sub.add_parser("build", help="Rebuild all feature tables atomically")
+    feat_sub.add_parser("list", help="List the registered features and their metadata")
 
     run_parser = sub.add_parser("run", help="Run a strategy YAML across the research window")
     run_parser.add_argument("strategy", help="Path to strategy YAML file")
@@ -478,6 +503,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return _cmd_data_rehash(args.yes)
         if args.command == "features" and args.features_command == "build":
             return _cmd_features_build()
+        if args.command == "features" and args.features_command == "list":
+            return _cmd_features_list()
         if args.command == "run":
             return _cmd_run(args.strategy, args.save)
     except VegaError as exc:

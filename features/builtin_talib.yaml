@@ -7,6 +7,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 5
+    converge_bars: 61
     enabled: true
     params:
       func: EMA
@@ -18,6 +19,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 11
+    converge_bars: 132
     enabled: true
     params:
       func: EMA
@@ -29,6 +31,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 23
+    converge_bars: 268
     enabled: true
     params:
       func: EMA
@@ -40,6 +43,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 59
+    converge_bars: 671
     enabled: true
     params:
       func: EMA
@@ -51,6 +55,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 119
+    converge_bars: 1375
     enabled: true
     params:
       func: EMA
@@ -64,6 +69,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 5
+    converge_bars: 6
     enabled: true
     params:
       func: SMA
@@ -75,6 +81,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 11
+    converge_bars: 12
     enabled: true
     params:
       func: SMA
@@ -86,6 +93,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 23
+    converge_bars: 24
     enabled: true
     params:
       func: SMA
@@ -97,6 +105,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 59
+    converge_bars: 60
     enabled: true
     params:
       func: SMA
@@ -108,6 +117,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 119
+    converge_bars: 120
     enabled: true
     params:
       func: SMA
@@ -121,6 +131,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 6
+    converge_bars: 152
     enabled: true
     params:
       func: RSI
@@ -132,6 +143,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 12
+    converge_bars: 308
     enabled: true
     params:
       func: RSI
@@ -143,6 +155,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 24
+    converge_bars: 607
     enabled: true
     params:
       func: RSI
@@ -154,6 +167,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 60
+    converge_bars: 1509
     enabled: true
     params:
       func: RSI
@@ -165,6 +179,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 120
+    converge_bars: 3050
     enabled: true
     params:
       func: RSI
@@ -178,6 +193,7 @@ features:
     kind: value
     unit: price_delta
     warmup_bars: 6
+    converge_bars: 147
     enabled: true
     params:
       func: ATR
@@ -189,6 +205,7 @@ features:
     kind: value
     unit: price_delta
     warmup_bars: 12
+    converge_bars: 297
     enabled: true
     params:
       func: ATR
@@ -200,6 +217,7 @@ features:
     kind: value
     unit: price_delta
     warmup_bars: 24
+    converge_bars: 585
     enabled: true
     params:
       func: ATR
@@ -211,6 +229,7 @@ features:
     kind: value
     unit: price_delta
     warmup_bars: 60
+    converge_bars: 1470
     enabled: true
     params:
       func: ATR
@@ -222,6 +241,7 @@ features:
     kind: value
     unit: price_delta
     warmup_bars: 120
+    converge_bars: 2967
     enabled: true
     params:
       func: ATR
@@ -235,6 +255,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 11
+    converge_bars: 164
     enabled: true
     params:
       func: ADX
@@ -246,6 +267,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 23
+    converge_bars: 344
     enabled: true
     params:
       func: ADX
@@ -257,6 +279,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 47
+    converge_bars: 697
     enabled: true
     params:
       func: ADX
@@ -268,6 +291,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 119
+    converge_bars: 1726
     enabled: true
     params:
       func: ADX
@@ -279,6 +303,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 239
+    converge_bars: 3546
     enabled: true
     params:
       func: ADX
@@ -292,6 +317,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 239
+    converge_bars: 2744
     enabled: true
     params: {func: EMA, timeperiod: 240}
     description: "240-period exponential moving average of mid close"
@@ -301,6 +327,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 287
+    converge_bars: 3223
     enabled: true
     params: {func: EMA, timeperiod: 288}
     description: "288-period exponential moving average of mid close"
@@ -310,6 +337,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 239
+    converge_bars: 240
     enabled: true
     params: {func: SMA, timeperiod: 240}
     description: "240-period simple moving average of mid close"
@@ -319,6 +347,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 287
+    converge_bars: 288
     enabled: true
     params: {func: SMA, timeperiod: 288}
     description: "288-period simple moving average of mid close"
@@ -330,6 +359,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 11
+    converge_bars: 12
     enabled: true
     params: {func: BBANDS, timeperiod: 12, nbdev: 2.0, output: upper}
     description: "12-period Bollinger upper band of mid close"
@@ -339,6 +369,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 11
+    converge_bars: 12
     enabled: true
     params: {func: BBANDS, timeperiod: 12, nbdev: 2.0, output: mid}
     description: "12-period Bollinger middle band of mid close"
@@ -348,6 +379,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 11
+    converge_bars: 12
     enabled: true
     params: {func: BBANDS, timeperiod: 12, nbdev: 2.0, output: lower}
     description: "12-period Bollinger lower band of mid close"
@@ -357,6 +389,7 @@ features:
     kind: value
     unit: band_width
     warmup_bars: 11
+    converge_bars: 12
     enabled: true
     params: {func: BBANDS, timeperiod: 12, nbdev: 2.0, output: width}
     description: "12-period Bollinger band width divided by middle band"
@@ -366,6 +399,7 @@ features:
     kind: value
     unit: ratio_pos
     warmup_bars: 11
+    converge_bars: 12
     enabled: true
     params: {func: BBANDS, timeperiod: 12, nbdev: 2.0, output: pctb}
     description: "12-period Bollinger percent B of mid close"
@@ -375,6 +409,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 19
+    converge_bars: 20
     enabled: true
     params: {func: BBANDS, timeperiod: 20, nbdev: 2.0, output: upper}
     description: "20-period Bollinger upper band of mid close"
@@ -384,6 +419,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 19
+    converge_bars: 20
     enabled: true
     params: {func: BBANDS, timeperiod: 20, nbdev: 2.0, output: mid}
     description: "20-period Bollinger middle band of mid close"
@@ -393,6 +429,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 19
+    converge_bars: 20
     enabled: true
     params: {func: BBANDS, timeperiod: 20, nbdev: 2.0, output: lower}
     description: "20-period Bollinger lower band of mid close"
@@ -402,6 +439,7 @@ features:
     kind: value
     unit: band_width
     warmup_bars: 19
+    converge_bars: 20
     enabled: true
     params: {func: BBANDS, timeperiod: 20, nbdev: 2.0, output: width}
     description: "20-period Bollinger band width divided by middle band"
@@ -411,6 +449,7 @@ features:
     kind: value
     unit: ratio_pos
     warmup_bars: 19
+    converge_bars: 20
     enabled: true
     params: {func: BBANDS, timeperiod: 20, nbdev: 2.0, output: pctb}
     description: "20-period Bollinger percent B of mid close"
@@ -420,6 +459,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 23
+    converge_bars: 24
     enabled: true
     params: {func: BBANDS, timeperiod: 24, nbdev: 2.0, output: upper}
     description: "24-period Bollinger upper band of mid close"
@@ -429,6 +469,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 23
+    converge_bars: 24
     enabled: true
     params: {func: BBANDS, timeperiod: 24, nbdev: 2.0, output: mid}
     description: "24-period Bollinger middle band of mid close"
@@ -438,6 +479,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 23
+    converge_bars: 24
     enabled: true
     params: {func: BBANDS, timeperiod: 24, nbdev: 2.0, output: lower}
     description: "24-period Bollinger lower band of mid close"
@@ -447,6 +489,7 @@ features:
     kind: value
     unit: band_width
     warmup_bars: 23
+    converge_bars: 24
     enabled: true
     params: {func: BBANDS, timeperiod: 24, nbdev: 2.0, output: width}
     description: "24-period Bollinger band width divided by middle band"
@@ -456,6 +499,7 @@ features:
     kind: value
     unit: ratio_pos
     warmup_bars: 23
+    converge_bars: 24
     enabled: true
     params: {func: BBANDS, timeperiod: 24, nbdev: 2.0, output: pctb}
     description: "24-period Bollinger percent B of mid close"
@@ -465,6 +509,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 59
+    converge_bars: 60
     enabled: true
     params: {func: BBANDS, timeperiod: 60, nbdev: 2.0, output: upper}
     description: "60-period Bollinger upper band of mid close"
@@ -474,6 +519,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 59
+    converge_bars: 60
     enabled: true
     params: {func: BBANDS, timeperiod: 60, nbdev: 2.0, output: mid}
     description: "60-period Bollinger middle band of mid close"
@@ -483,6 +529,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 59
+    converge_bars: 60
     enabled: true
     params: {func: BBANDS, timeperiod: 60, nbdev: 2.0, output: lower}
     description: "60-period Bollinger lower band of mid close"
@@ -492,6 +539,7 @@ features:
     kind: value
     unit: band_width
     warmup_bars: 59
+    converge_bars: 60
     enabled: true
     params: {func: BBANDS, timeperiod: 60, nbdev: 2.0, output: width}
     description: "60-period Bollinger band width divided by middle band"
@@ -501,6 +549,7 @@ features:
     kind: value
     unit: ratio_pos
     warmup_bars: 59
+    converge_bars: 60
     enabled: true
     params: {func: BBANDS, timeperiod: 60, nbdev: 2.0, output: pctb}
     description: "60-period Bollinger percent B of mid close"
@@ -512,6 +561,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 11
+    converge_bars: 12
     enabled: true
     params: {func: DONCHIAN, timeperiod: 12, output: high}
     description: "12-period Donchian channel upper bound of mid high"
@@ -521,6 +571,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 11
+    converge_bars: 12
     enabled: true
     params: {func: DONCHIAN, timeperiod: 12, output: low}
     description: "12-period Donchian channel lower bound of mid low"
@@ -530,6 +581,7 @@ features:
     kind: value
     unit: ratio_pos
     warmup_bars: 11
+    converge_bars: 12
     enabled: true
     params: {func: DONCHIAN, timeperiod: 12, output: pos}
     description: "12-period mid close position within Donchian channel"
@@ -539,6 +591,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 23
+    converge_bars: 24
     enabled: true
     params: {func: DONCHIAN, timeperiod: 24, output: high}
     description: "24-period Donchian channel upper bound of mid high"
@@ -548,6 +601,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 23
+    converge_bars: 24
     enabled: true
     params: {func: DONCHIAN, timeperiod: 24, output: low}
     description: "24-period Donchian channel lower bound of mid low"
@@ -557,6 +611,7 @@ features:
     kind: value
     unit: ratio_pos
     warmup_bars: 23
+    converge_bars: 24
     enabled: true
     params: {func: DONCHIAN, timeperiod: 24, output: pos}
     description: "24-period mid close position within Donchian channel"
@@ -566,6 +621,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 47
+    converge_bars: 48
     enabled: true
     params: {func: DONCHIAN, timeperiod: 48, output: high}
     description: "48-period Donchian channel upper bound of mid high"
@@ -575,6 +631,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 47
+    converge_bars: 48
     enabled: true
     params: {func: DONCHIAN, timeperiod: 48, output: low}
     description: "48-period Donchian channel lower bound of mid low"
@@ -584,6 +641,7 @@ features:
     kind: value
     unit: ratio_pos
     warmup_bars: 47
+    converge_bars: 48
     enabled: true
     params: {func: DONCHIAN, timeperiod: 48, output: pos}
     description: "48-period mid close position within Donchian channel"
@@ -593,6 +651,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 59
+    converge_bars: 60
     enabled: true
     params: {func: DONCHIAN, timeperiod: 60, output: high}
     description: "60-period Donchian channel upper bound of mid high"
@@ -602,6 +661,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 59
+    converge_bars: 60
     enabled: true
     params: {func: DONCHIAN, timeperiod: 60, output: low}
     description: "60-period Donchian channel lower bound of mid low"
@@ -611,6 +671,7 @@ features:
     kind: value
     unit: ratio_pos
     warmup_bars: 59
+    converge_bars: 60
     enabled: true
     params: {func: DONCHIAN, timeperiod: 60, output: pos}
     description: "60-period mid close position within Donchian channel"
@@ -620,6 +681,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 119
+    converge_bars: 120
     enabled: true
     params: {func: DONCHIAN, timeperiod: 120, output: high}
     description: "120-period Donchian channel upper bound of mid high"
@@ -629,6 +691,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 119
+    converge_bars: 120
     enabled: true
     params: {func: DONCHIAN, timeperiod: 120, output: low}
     description: "120-period Donchian channel lower bound of mid low"
@@ -638,6 +701,7 @@ features:
     kind: value
     unit: ratio_pos
     warmup_bars: 119
+    converge_bars: 120
     enabled: true
     params: {func: DONCHIAN, timeperiod: 120, output: pos}
     description: "120-period mid close position within Donchian channel"
@@ -647,6 +711,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 287
+    converge_bars: 288
     enabled: true
     params: {func: DONCHIAN, timeperiod: 288, output: high}
     description: "288-period Donchian channel upper bound of mid high"
@@ -656,6 +721,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 287
+    converge_bars: 288
     enabled: true
     params: {func: DONCHIAN, timeperiod: 288, output: low}
     description: "288-period Donchian channel lower bound of mid low"
@@ -665,6 +731,7 @@ features:
     kind: value
     unit: ratio_pos
     warmup_bars: 287
+    converge_bars: 288
     enabled: true
     params: {func: DONCHIAN, timeperiod: 288, output: pos}
     description: "288-period mid close position within Donchian channel"
@@ -676,6 +743,7 @@ features:
     kind: value
     unit: pct
     warmup_bars: 6
+    converge_bars: 147
     enabled: true
     params: {func: NATR, timeperiod: 6}
     description: "6-period normalized average true range in percent of mid close"
@@ -685,6 +753,7 @@ features:
     kind: value
     unit: pct
     warmup_bars: 12
+    converge_bars: 297
     enabled: true
     params: {func: NATR, timeperiod: 12}
     description: "12-period normalized average true range in percent of mid close"
@@ -694,6 +763,7 @@ features:
     kind: value
     unit: pct
     warmup_bars: 24
+    converge_bars: 585
     enabled: true
     params: {func: NATR, timeperiod: 24}
     description: "24-period normalized average true range in percent of mid close"
@@ -703,6 +773,7 @@ features:
     kind: value
     unit: pct
     warmup_bars: 60
+    converge_bars: 1470
     enabled: true
     params: {func: NATR, timeperiod: 60}
     description: "60-period normalized average true range in percent of mid close"
@@ -712,6 +783,7 @@ features:
     kind: value
     unit: pct
     warmup_bars: 120
+    converge_bars: 2967
     enabled: true
     params: {func: NATR, timeperiod: 120}
     description: "120-period normalized average true range in percent of mid close"
@@ -723,6 +795,7 @@ features:
     kind: value
     unit: price_delta
     warmup_bars: 33
+    converge_bars: 377
     enabled: true
     params: {func: MACD, fastperiod: 12, slowperiod: 26, signalperiod: 9, output: line}
     description: "MACD(12,26,9) line of mid close"
@@ -732,6 +805,7 @@ features:
     kind: value
     unit: price_delta
     warmup_bars: 33
+    converge_bars: 386
     enabled: true
     params: {func: MACD, fastperiod: 12, slowperiod: 26, signalperiod: 9, output: signal}
     description: "MACD(12,26,9) signal line of mid close"
@@ -741,6 +815,7 @@ features:
     kind: value
     unit: price_delta
     warmup_bars: 33
+    converge_bars: 409
     enabled: true
     params: {func: MACD, fastperiod: 12, slowperiod: 26, signalperiod: 9, output: hist}
     description: "MACD(12,26,9) histogram of mid close"
@@ -750,6 +825,7 @@ features:
     kind: value
     unit: price_delta
     warmup_bars: 68
+    converge_bars: 780
     enabled: true
     params: {func: MACD, fastperiod: 24, slowperiod: 52, signalperiod: 18, output: line}
     description: "MACD(24,52,18) line of mid close"
@@ -759,6 +835,7 @@ features:
     kind: value
     unit: price_delta
     warmup_bars: 68
+    converge_bars: 788
     enabled: true
     params: {func: MACD, fastperiod: 24, slowperiod: 52, signalperiod: 18, output: signal}
     description: "MACD(24,52,18) signal line of mid close"
@@ -768,6 +845,7 @@ features:
     kind: value
     unit: price_delta
     warmup_bars: 68
+    converge_bars: 832
     enabled: true
     params: {func: MACD, fastperiod: 24, slowperiod: 52, signalperiod: 18, output: hist}
     description: "MACD(24,52,18) histogram of mid close"
@@ -779,6 +857,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 17
+    converge_bars: 18
     enabled: true
     params: {func: STOCH, fastk_period: 14, slowk_period: 3, slowd_period: 3, output: k}
     description: "Stochastic(14,3,3) slow K of mid prices"
@@ -788,6 +867,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 17
+    converge_bars: 18
     enabled: true
     params: {func: STOCH, fastk_period: 14, slowk_period: 3, slowd_period: 3, output: d}
     description: "Stochastic(14,3,3) slow D of mid prices"
@@ -797,6 +877,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 30
+    converge_bars: 31
     enabled: true
     params: {func: STOCH, fastk_period: 24, slowk_period: 6, slowd_period: 3, output: k}
     description: "Stochastic(24,6,3) slow K of mid prices"
@@ -806,6 +887,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 30
+    converge_bars: 31
     enabled: true
     params: {func: STOCH, fastk_period: 24, slowk_period: 6, slowd_period: 3, output: d}
     description: "Stochastic(24,6,3) slow D of mid prices"
@@ -817,6 +899,7 @@ features:
     kind: value
     unit: osc
     warmup_bars: 11
+    converge_bars: 12
     enabled: true
     params: {func: CCI, timeperiod: 12}
     description: "12-period Commodity Channel Index of mid prices"
@@ -826,6 +909,7 @@ features:
     kind: value
     unit: osc
     warmup_bars: 23
+    converge_bars: 24
     enabled: true
     params: {func: CCI, timeperiod: 24}
     description: "24-period Commodity Channel Index of mid prices"
@@ -835,6 +919,7 @@ features:
     kind: value
     unit: osc
     warmup_bars: 59
+    converge_bars: 60
     enabled: true
     params: {func: CCI, timeperiod: 60}
     description: "60-period Commodity Channel Index of mid prices"
@@ -844,6 +929,7 @@ features:
     kind: value
     unit: osc100_neg
     warmup_bars: 11
+    converge_bars: 12
     enabled: true
     params: {func: WILLR, timeperiod: 12}
     description: "12-period Williams %R of mid prices"
@@ -853,6 +939,7 @@ features:
     kind: value
     unit: osc100_neg
     warmup_bars: 23
+    converge_bars: 24
     enabled: true
     params: {func: WILLR, timeperiod: 24}
     description: "24-period Williams %R of mid prices"
@@ -862,6 +949,7 @@ features:
     kind: value
     unit: osc100_neg
     warmup_bars: 59
+    converge_bars: 60
     enabled: true
     params: {func: WILLR, timeperiod: 60}
     description: "60-period Williams %R of mid prices"
@@ -873,6 +961,7 @@ features:
     kind: value
     unit: pct
     warmup_bars: 6
+    converge_bars: 7
     enabled: true
     params: {func: ROC, timeperiod: 6}
     description: "6-period rate of change of mid close in percent"
@@ -882,6 +971,7 @@ features:
     kind: value
     unit: pct
     warmup_bars: 12
+    converge_bars: 13
     enabled: true
     params: {func: ROC, timeperiod: 12}
     description: "12-period rate of change of mid close in percent"
@@ -891,6 +981,7 @@ features:
     kind: value
     unit: pct
     warmup_bars: 24
+    converge_bars: 25
     enabled: true
     params: {func: ROC, timeperiod: 24}
     description: "24-period rate of change of mid close in percent"
@@ -900,6 +991,7 @@ features:
     kind: value
     unit: pct
     warmup_bars: 60
+    converge_bars: 61
     enabled: true
     params: {func: ROC, timeperiod: 60}
     description: "60-period rate of change of mid close in percent"
@@ -909,6 +1001,7 @@ features:
     kind: value
     unit: pct
     warmup_bars: 120
+    converge_bars: 121
     enabled: true
     params: {func: ROC, timeperiod: 120}
     description: "120-period rate of change of mid close in percent"
@@ -920,6 +1013,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 12
+    converge_bars: 295
     enabled: true
     params: {func: PLUS_DI, timeperiod: 12}
     description: "12-period positive directional indicator of mid prices"
@@ -929,6 +1023,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 12
+    converge_bars: 308
     enabled: true
     params: {func: MINUS_DI, timeperiod: 12}
     description: "12-period negative directional indicator of mid prices"
@@ -938,6 +1033,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 24
+    converge_bars: 616
     enabled: true
     params: {func: PLUS_DI, timeperiod: 24}
     description: "24-period positive directional indicator of mid prices"
@@ -947,6 +1043,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 24
+    converge_bars: 629
     enabled: true
     params: {func: MINUS_DI, timeperiod: 24}
     description: "24-period negative directional indicator of mid prices"
@@ -956,6 +1053,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 60
+    converge_bars: 1545
     enabled: true
     params: {func: PLUS_DI, timeperiod: 60}
     description: "60-period positive directional indicator of mid prices"
@@ -965,6 +1063,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 60
+    converge_bars: 1573
     enabled: true
     params: {func: MINUS_DI, timeperiod: 60}
     description: "60-period negative directional indicator of mid prices"
@@ -976,6 +1075,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 14
+    converge_bars: 15
     enabled: true
     params: {func: MFI, timeperiod: 14}
     description: "14-period money flow index of mid prices and volume"
@@ -985,6 +1085,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 24
+    converge_bars: 25
     enabled: true
     params: {func: MFI, timeperiod: 24}
     description: "24-period money flow index of mid prices and volume"
@@ -994,6 +1095,7 @@ features:
     kind: value
     unit: osc100
     warmup_bars: 60
+    converge_bars: 61
     enabled: true
     params: {func: MFI, timeperiod: 60}
     description: "60-period money flow index of mid prices and volume"
@@ -1003,6 +1105,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 12
+    converge_bars: 13
     enabled: true
     params: {func: DONCHIAN_PREV, timeperiod: 12, output: high}
     description: "12-period Donchian upper bound of the previous 12 bars (excludes the current bar; the comparable bound for breakout tests)"
@@ -1012,6 +1115,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 12
+    converge_bars: 13
     enabled: true
     params: {func: DONCHIAN_PREV, timeperiod: 12, output: low}
     description: "12-period Donchian lower bound of the previous 12 bars (excludes the current bar; the comparable bound for breakout tests)"
@@ -1021,6 +1125,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 24
+    converge_bars: 25
     enabled: true
     params: {func: DONCHIAN_PREV, timeperiod: 24, output: high}
     description: "24-period Donchian upper bound of the previous 24 bars (excludes the current bar; the comparable bound for breakout tests)"
@@ -1030,6 +1135,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 24
+    converge_bars: 25
     enabled: true
     params: {func: DONCHIAN_PREV, timeperiod: 24, output: low}
     description: "24-period Donchian lower bound of the previous 24 bars (excludes the current bar; the comparable bound for breakout tests)"
@@ -1039,6 +1145,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 48
+    converge_bars: 49
     enabled: true
     params: {func: DONCHIAN_PREV, timeperiod: 48, output: high}
     description: "48-period Donchian upper bound of the previous 48 bars (excludes the current bar; the comparable bound for breakout tests)"
@@ -1048,6 +1155,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 48
+    converge_bars: 49
     enabled: true
     params: {func: DONCHIAN_PREV, timeperiod: 48, output: low}
     description: "48-period Donchian lower bound of the previous 48 bars (excludes the current bar; the comparable bound for breakout tests)"
@@ -1057,6 +1165,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 60
+    converge_bars: 61
     enabled: true
     params: {func: DONCHIAN_PREV, timeperiod: 60, output: high}
     description: "60-period Donchian upper bound of the previous 60 bars (excludes the current bar; the comparable bound for breakout tests)"
@@ -1066,6 +1175,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 60
+    converge_bars: 61
     enabled: true
     params: {func: DONCHIAN_PREV, timeperiod: 60, output: low}
     description: "60-period Donchian lower bound of the previous 60 bars (excludes the current bar; the comparable bound for breakout tests)"
@@ -1075,6 +1185,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 120
+    converge_bars: 121
     enabled: true
     params: {func: DONCHIAN_PREV, timeperiod: 120, output: high}
     description: "120-period Donchian upper bound of the previous 120 bars (excludes the current bar; the comparable bound for breakout tests)"
@@ -1084,6 +1195,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 120
+    converge_bars: 121
     enabled: true
     params: {func: DONCHIAN_PREV, timeperiod: 120, output: low}
     description: "120-period Donchian lower bound of the previous 120 bars (excludes the current bar; the comparable bound for breakout tests)"
@@ -1093,6 +1205,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 288
+    converge_bars: 289
     enabled: true
     params: {func: DONCHIAN_PREV, timeperiod: 288, output: high}
     description: "288-period Donchian upper bound of the previous 288 bars (excludes the current bar; the comparable bound for breakout tests)"
@@ -1102,6 +1215,7 @@ features:
     kind: value
     unit: price
     warmup_bars: 288
+    converge_bars: 289
     enabled: true
     params: {func: DONCHIAN_PREV, timeperiod: 288, output: low}
     description: "288-period Donchian lower bound of the previous 288 bars (excludes the current bar; the comparable bound for breakout tests)"
@@ -1111,6 +1225,7 @@ features:
     kind: value
     unit: vol_ratio
     warmup_bars: 11
+    converge_bars: 12
     enabled: true
     params: {func: VOL_RATIO, timeperiod: 12}
     description: "12-period volume divided by its simple moving average"
@@ -1120,6 +1235,7 @@ features:
     kind: value
     unit: vol_ratio
     warmup_bars: 23
+    converge_bars: 24
     enabled: true
     params: {func: VOL_RATIO, timeperiod: 24}
     description: "24-period volume divided by its simple moving average"
@@ -1129,6 +1245,7 @@ features:
     kind: value
     unit: vol_ratio
     warmup_bars: 59
+    converge_bars: 60
     enabled: true
     params: {func: VOL_RATIO, timeperiod: 60}
     description: "60-period volume divided by its simple moving average"
@@ -1140,6 +1257,7 @@ features:
     kind: value
     unit: atr_dist
     warmup_bars: 12
+    converge_bars: 297
     enabled: true
     params: {func: DIST_EMA, timeperiod: 12}
     description: "12-period mid close distance from EMA normalized by ATR"
@@ -1149,6 +1267,7 @@ features:
     kind: value
     unit: atr_dist
     warmup_bars: 24
+    converge_bars: 585
     enabled: true
     params: {func: DIST_EMA, timeperiod: 24}
     description: "24-period mid close distance from EMA normalized by ATR"
@@ -1158,6 +1277,7 @@ features:
     kind: value
     unit: atr_dist
     warmup_bars: 60
+    converge_bars: 1470
     enabled: true
     params: {func: DIST_EMA, timeperiod: 60}
     description: "60-period mid close distance from EMA normalized by ATR"
@@ -1167,6 +1287,7 @@ features:
     kind: value
     unit: atr_dist
     warmup_bars: 120
+    converge_bars: 2967
     enabled: true
     params: {func: DIST_EMA, timeperiod: 120}
     description: "120-period mid close distance from EMA normalized by ATR"
@@ -1176,6 +1297,7 @@ features:
     kind: value
     unit: atr_dist
     warmup_bars: 240
+    converge_bars: 5872
     enabled: true
     params: {func: DIST_EMA, timeperiod: 240}
     description: "240-period mid close distance from EMA normalized by ATR"
@@ -1185,6 +1307,7 @@ features:
     kind: value
     unit: atr_dist
     warmup_bars: 24
+    converge_bars: 585
     enabled: true
     params: {func: SEP_EMA, fastperiod: 6, slowperiod: 24}
     description: "EMA(6) minus EMA(24) separation normalized by ATR(24)"
@@ -1194,6 +1317,7 @@ features:
     kind: value
     unit: atr_dist
     warmup_bars: 60
+    converge_bars: 1470
     enabled: true
     params: {func: SEP_EMA, fastperiod: 12, slowperiod: 60}
     description: "EMA(12) minus EMA(60) separation normalized by ATR(60)"
@@ -1203,6 +1327,7 @@ features:
     kind: value
     unit: atr_dist
     warmup_bars: 120
+    converge_bars: 2967
     enabled: true
     params: {func: SEP_EMA, fastperiod: 24, slowperiod: 120}
     description: "EMA(24) minus EMA(120) separation normalized by ATR(120)"
@@ -1212,6 +1337,7 @@ features:
     kind: value
     unit: atr_dist
     warmup_bars: 240
+    converge_bars: 5872
     enabled: true
     params: {func: SEP_EMA, fastperiod: 60, slowperiod: 240}
     description: "EMA(60) minus EMA(240) separation normalized by ATR(240)"
@@ -1221,6 +1347,7 @@ features:
     kind: value
     unit: vol_regime
     warmup_bars: 24
+    converge_bars: 585
     enabled: true
     params: {func: VOL_REGIME, shortperiod: 6, longperiod: 24}
     description: "ATR(6) divided by ATR(24) volatility regime ratio"
@@ -1230,6 +1357,7 @@ features:
     kind: value
     unit: vol_regime
     warmup_bars: 60
+    converge_bars: 1470
     enabled: true
     params: {func: VOL_REGIME, shortperiod: 12, longperiod: 60}
     description: "ATR(12) divided by ATR(60) volatility regime ratio"
@@ -1239,6 +1367,7 @@ features:
     kind: value
     unit: vol_regime
     warmup_bars: 120
+    converge_bars: 2967
     enabled: true
     params: {func: VOL_REGIME, shortperiod: 24, longperiod: 120}
     description: "ATR(24) divided by ATR(120) volatility regime ratio"
@@ -1248,6 +1377,7 @@ features:
     kind: value
     unit: vol_regime
     warmup_bars: 240
+    converge_bars: 5872
     enabled: true
     params: {func: VOL_REGIME, shortperiod: 60, longperiod: 240}
     description: "ATR(60) divided by ATR(240) volatility regime ratio"
@@ -1257,6 +1387,7 @@ features:
     kind: value
     unit: atr_dist
     warmup_bars: 6
+    converge_bars: 147
     enabled: true
     params: {func: ROC_ATR, timeperiod: 6}
     description: "6-period mid close change normalized by ATR"
@@ -1266,6 +1397,7 @@ features:
     kind: value
     unit: atr_dist
     warmup_bars: 12
+    converge_bars: 297
     enabled: true
     params: {func: ROC_ATR, timeperiod: 12}
     description: "12-period mid close change normalized by ATR"
@@ -1275,6 +1407,7 @@ features:
     kind: value
     unit: atr_dist
     warmup_bars: 24
+    converge_bars: 585
     enabled: true
     params: {func: ROC_ATR, timeperiod: 24}
     description: "24-period mid close change normalized by ATR"
