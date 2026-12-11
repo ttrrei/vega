@@ -321,12 +321,14 @@ def ingest(
                 ])
 
                 rows_research, first_research, last_research = _research_bar_summary(bars_5m)
-                digest = hashlib.sha256(s_5m.read_bytes()).hexdigest()
+                digest_5m = hashlib.sha256(s_5m.read_bytes()).hexdigest()
+                digest_1h = hashlib.sha256(s_1h.read_bytes()).hexdigest()
                 ingest_summary[inst] = {
                     "rows": rows_research,
                     "first": first_research,
                     "last": last_research,
-                    "sha256": digest,
+                    "sha256_5m": digest_5m,
+                    "sha256_1h": digest_1h,
                     "dropped": stats.dropped,
                 }
 
@@ -624,12 +626,18 @@ def _audit_single(inst: str, layout: config.VegaPaths, *, use_store_prep: bool) 
     if isinstance(inst_entry, dict) and isinstance(inst_entry.get("dropped"), dict):
         dropped = {str(k): int(v) for k, v in inst_entry["dropped"].items()}
     if isinstance(inst_entry, dict):
-        expected_sha256 = inst_entry.get("sha256")
-        disk_5m = layout.data_5m / f"{inst}.parquet"
-        if isinstance(expected_sha256, str) and expected_sha256 and disk_5m.is_file():
-            actual_sha256 = hashlib.sha256(disk_5m.read_bytes()).hexdigest()
-            if actual_sha256 != expected_sha256:
-                reasons.append("manifest_mismatch:5m")
+        # Both published layers are part of the data identity (A5.1): a 1h file
+        # that changed on disk must be reported, not silently accepted.
+        for layer, key in (("5m", "sha256_5m"), ("1h", "sha256_1h")):
+            expected_sha256 = inst_entry.get(key)
+            if key == "sha256_5m" and not expected_sha256:
+                # Pre-A5.1 summaries stored the 5m digest under "sha256".
+                expected_sha256 = inst_entry.get("sha256")
+            disk_file = (layout.data_5m if layer == "5m" else layout.data_1h) / f"{inst}.parquet"
+            if isinstance(expected_sha256, str) and expected_sha256 and disk_file.is_file():
+                actual_sha256 = hashlib.sha256(disk_file.read_bytes()).hexdigest()
+                if actual_sha256 != expected_sha256:
+                    reasons.append(f"manifest_mismatch:{layer}")
 
     return AuditReport(
         ok=(len(reasons) == 0),
@@ -645,6 +653,78 @@ def _audit_single(inst: str, layout: config.VegaPaths, *, use_store_prep: bool) 
     )
 
 
+def rehash(
+    *,
+    yes: bool = False,
+    data_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Recompute the 5m/1h digests in the published ingest summary (A5.1 migration).
+
+    Summaries written before the 1h layer joined the digest recipe carry no
+    ``sha256_1h``; until they are migrated the data identity cannot be trusted
+    and ``run``/``audit`` refuse to proceed.  The migration rewrites the
+    summary only; the market data itself is untouched.
+
+    Without ``yes`` nothing is written and the returned plan describes what
+    would change.
+    """
+    layout = config.paths() if data_dir is None else config.VegaPaths(root=Path(data_dir))
+    summary = store.ingest_manifest(layout)
+    instruments = summary.get("instruments") or {}
+
+    updates: dict[str, dict[str, Any]] = {}
+    missing: list[str] = []
+    for inst in sorted(instruments):
+        record = instruments[inst]
+        if not isinstance(record, dict):
+            missing.append(inst)
+            continue
+        digest_5m = hashlib.sha256((layout.data_5m / f"{inst}.parquet").read_bytes()).hexdigest() \
+            if (layout.data_5m / f"{inst}.parquet").is_file() else None
+        digest_1h = hashlib.sha256((layout.data_1h / f"{inst}.parquet").read_bytes()).hexdigest() \
+            if (layout.data_1h / f"{inst}.parquet").is_file() else None
+        if digest_5m is None or digest_1h is None:
+            missing.append(inst)
+            continue
+        updates[inst] = {
+            "rows": record.get("rows", 0),
+            "first": record.get("first"),
+            "last": record.get("last"),
+            "sha256_5m": digest_5m,
+            "sha256_1h": digest_1h,
+            "dropped": record.get("dropped", {}),
+        }
+
+    before = store.compute_data_id(summary)
+    plan = {
+        "instruments": sorted(updates),
+        "missing": sorted(missing),
+        "data_id_before": before,
+        "data_id_after": store.compute_data_id({"instruments": updates}),
+        "applied": False,
+        "data_id_version": store.DATA_ID_VERSION,
+    }
+    if not yes:
+        plan["warning"] = "dry run: nothing was written (pass --yes to migrate)"
+        return plan
+
+    if missing:
+        raise NoData(
+            "Cannot migrate: no readable 5m/1h parquet for "
+            f"{sorted(missing)}; re-run `vega data ingest` instead"
+        )
+
+    _publish_ingest_manifest(layout, updates)
+    after = store.current_data_id(layout)
+    plan["applied"] = True
+    plan["data_id_before"] = before
+    plan["data_id_after"] = after
+    plan["warning"] = (
+        "所有现有 generation 将变为 stale，需重建（vega features build）"
+    )
+    return plan
+
+
 def audit(
     inst: str | None = None,
     *,
@@ -656,7 +736,22 @@ def audit(
     layout = config.paths() if data_dir is None else config.VegaPaths(root=Path(data_dir))
 
     if inst is not None:
-        return _audit_single(inst, layout, use_store_prep=use_store_prep)
+        rep = _audit_single(inst, layout, use_store_prep=use_store_prep)
+        outdated = store.data_id_outdated_reason(store.ingest_manifest(layout))
+        if outdated is not None:
+            rep = AuditReport(
+                ok=False,
+                reasons=[*rep.reasons, f"data_id_outdated:{outdated}"],
+                instrument=rep.instrument,
+                first=rep.first,
+                last=rep.last,
+                rows=rep.rows,
+                dropped=rep.dropped,
+                gaps=rep.gaps,
+                spread_quantiles=rep.spread_quantiles,
+                zero_volume_share=rep.zero_volume_share,
+            )
+        return rep
 
     per_inst: dict[str, AuditReport] = {}
     all_reasons: list[str] = []
@@ -665,6 +760,10 @@ def audit(
         per_inst[symbol] = rep
         for r in rep.reasons:
             all_reasons.append(f"{symbol}:{r}")
+
+    outdated = store.data_id_outdated_reason(store.ingest_manifest(layout))
+    if outdated is not None:
+        all_reasons.append(f"data_id_outdated:{outdated}")
 
     return AuditReport(
         ok=(len(all_reasons) == 0),

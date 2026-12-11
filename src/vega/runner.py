@@ -13,6 +13,7 @@ import numpy as np
 
 from vega import compiler, config, engine, evaluate, features, schema, store
 from vega.errors import (
+    DataIdOutdated,
     FeaturesBuilding,
     FeaturesChanged,
     FeaturesStale,
@@ -176,6 +177,16 @@ def run(
     strategy = schema.parse(strategy_text, reg)
 
     m_start = store.manifest(split=sp)
+    outdated = store.data_id_outdated_reason(store.ingest_manifest())
+    if outdated is not None:
+        # The published summary predates the current data-id recipe: the 1h
+        # layer is not part of the identity yet, so a run would silently mix
+        # two data snapshots (A5.1).
+        raise DataIdOutdated(
+            f"Published data summary is outdated ({outdated}); "
+            "migrate it with `vega data rehash --yes`, then rebuild the "
+            "features with `vega features build`"
+        )
     if m_start.get("state") != "ready":
         raise FeaturesBuilding(f"Features manifest state is '{m_start.get('state')}', expected 'ready'")
     if m_start.get("source_data_id") != m_start.get("data_id"):

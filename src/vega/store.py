@@ -17,7 +17,9 @@ from vega.errors import FeaturesBuilding, HoldoutLocked, MissingColumns, NoData,
 from vega.evaluate import Coverage, Window
 
 # Version of the data_id digest recipe; bump it when the recipe changes.
-DATA_ID_VERSION = 1
+# v2 covers the 5m *and* the 1h layer: a rewritten 1h file must change the
+# identity, not only the 5m one (A5.1).
+DATA_ID_VERSION = 2
 
 # Private sentinel for the preparation split: only `features` holds it, so no
 # other module can pull full-period rows through store (D-H3).
@@ -310,7 +312,9 @@ def list_instruments(split: Split | str = Split.RESEARCH, *, _token: Any = None)
 
 def ingest_manifest(layout: config.VegaPaths | None = None) -> dict[str, Any]:
     """Read the published ingest summary.  No market data is loaded."""
-    empty = {"data_id_version": DATA_ID_VERSION, "instruments": {}}
+    # The version is reported as it is stored: an older summary must stay
+    # recognisable as outdated instead of being silently upgraded here (A5.1).
+    empty = {"data_id_version": 0, "instruments": {}}
     path = (layout or config.paths()).ingest_manifest
     if not path.is_file():
         return empty
@@ -320,14 +324,44 @@ def ingest_manifest(layout: config.VegaPaths | None = None) -> dict[str, Any]:
         return empty
     if not isinstance(payload, dict):
         return empty
-    payload.setdefault("data_id_version", DATA_ID_VERSION)
     instruments = payload.get("instruments")
     payload["instruments"] = instruments if isinstance(instruments, dict) else {}
     return payload
 
 
+def data_id_outdated_reason(summary: dict[str, Any]) -> str | None:
+    """Why the published summary cannot produce a current data id (None when fine).
+
+    A summary written before the 1h layer joined the digest recipe has no
+    ``sha256_1h``; it must be migrated (``vega data rehash --yes``) before it
+    can be trusted again (A5.1).
+    """
+    instruments = summary.get("instruments") or {}
+    if not instruments:
+        # Nothing published yet: the absence of data is a different problem.
+        return None
+    version = summary.get("data_id_version")
+    if version != DATA_ID_VERSION:
+        return f"data_id_version={version} (expected {DATA_ID_VERSION})"
+    for inst in sorted(instruments):
+        record = instruments[inst]
+        if not isinstance(record, dict):
+            return f"{inst}: malformed ingest record"
+        if not record.get("sha256_5m") and not record.get("sha256"):
+            return f"{inst}: missing sha256_5m"
+        if not record.get("sha256_1h"):
+            return f"{inst}: missing sha256_1h"
+    return None
+
+
 def compute_data_id(summary: dict[str, Any]) -> str:
-    """Content digest over the per-instrument ingest summary (12 hex chars)."""
+    """Content digest over the per-instrument ingest summary (12 hex chars).
+
+    Both published layers take part: the 5m table and the 1h table.  A 1h file
+    that is rewritten (but still structurally valid) must change the identity
+    of the dataset, otherwise the features built from it stay "valid" while the
+    data under them silently changed (A5.1).
+    """
     parts: list[str] = []
     for inst in sorted(summary.get("instruments", {})):
         record = summary["instruments"][inst]
@@ -338,7 +372,8 @@ def compute_data_id(summary: dict[str, Any]) -> str:
                     str(record.get("rows", 0) or 0),
                     str(record.get("first") or ""),
                     str(record.get("last") or ""),
-                    str(record.get("sha256") or ""),
+                    str(record.get("sha256_5m") or record.get("sha256") or ""),
+                    str(record.get("sha256_1h") or ""),
                 ]
             )
         )

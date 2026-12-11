@@ -325,6 +325,26 @@ def _cmd_data_audit(instrument: str | None) -> int:
     return 0 if rep.ok else 1
 
 
+def _cmd_data_rehash(yes: bool) -> int:
+    """Migrate the ingest summary to the current data-id recipe (A5.1)."""
+    plan = data.rehash(yes=yes)
+    if not plan["applied"]:
+        print(f"rehash: dry run, {len(plan['instruments'])} instrument(s) would be re-hashed")
+        for inst in plan["instruments"]:
+            print(f"  - {inst}")
+        if plan["missing"]:
+            print(f"[WARN] no readable 5m/1h parquet for {plan['missing']}")
+        print("[WARN] 未执行：迁移需要 --yes")
+        print("[WARN] 所有现有 generation 将变为 stale，需重建（vega features build）")
+        return 1
+    print(
+        f"rehash: {len(plan['instruments'])} instrument(s) re-hashed, "
+        f"data_id {plan['data_id_before']} -> {plan['data_id_after']}"
+    )
+    print(f"[WARN] {plan['warning']}")
+    return 0
+
+
 def _cmd_features_build() -> int:
     rep = features.build_all()
     print(
@@ -408,6 +428,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     audit_parser = data_sub.add_parser("audit", help="Audit 1m/5m/1h data integrity")
     audit_parser.add_argument("--instrument", default=None, help="Audit a single instrument")
+    rehash_parser = data_sub.add_parser(
+        "rehash",
+        help="Recompute the 5m/1h digests in the ingest summary (data-id migration)",
+    )
+    rehash_parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Actually write the migrated summary (without it, nothing is changed)",
+    )
 
     feat_parser = sub.add_parser("features", help="Feature build commands")
     feat_sub = feat_parser.add_subparsers(dest="features_command", required=True)
@@ -445,6 +474,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return _cmd_data_ingest(args.zip_path, args.instruments)
             if args.data_command == "audit":
                 return _cmd_data_audit(args.instrument)
+            if args.data_command == "rehash":
+                return _cmd_data_rehash(args.yes)
         if args.command == "features" and args.features_command == "build":
             return _cmd_features_build()
         if args.command == "run":

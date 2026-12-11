@@ -31,6 +31,12 @@ class CorruptRow(VegaError):
     code = "CorruptRow"
 
 
+class DataIdOutdated(VegaError):
+    """The published ingest summary predates the current data-id format."""
+
+    code = "DataIdOutdated"
+
+
 # store
 class HoldoutLocked(VegaError):
     code = "HoldoutLocked"
